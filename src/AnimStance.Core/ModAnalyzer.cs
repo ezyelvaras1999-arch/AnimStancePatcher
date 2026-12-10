@@ -168,8 +168,8 @@ public static class ModAnalyzer
     private static readonly Regex RxNexus = new(@"[-_ ]\d{2,}([-_]\d+)+$", RegexOptions.Compiled);
     private static readonly Regex RxMco = new(@"^\s*MCO[\s_\-:]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxSlug = new(@"[^a-z0-9]+", RegexOptions.Compiled);
-    private static readonly Regex RxDarRight = new(@"(NOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxDarLeft = new(@"(NOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarRight = new(@"(\bNOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarLeft = new(@"(\bNOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static string CleanModName(string raw)
     {
