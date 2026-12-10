@@ -153,12 +153,11 @@ bool parse_config(const std::string& text, Config& out, std::string& err, std::v
 }
 
 const char* default_ini_text() {
-    return "; AnimStance LE - clean base configuration (styles are added via Data/SKSE/Plugins/AnimStance.d/*.ini)
-"
-           "[General]
+    return R"(; AnimStance LE - clean base configuration (styles are added via Data/SKSE/Plugins/AnimStance.d/*.ini)
+[General]
 Plugin=AnimStanceLE.esp
 Hotkey=0
-";
+)";
 }
 
 const std::vector<std::string>& known_category_ids() {
