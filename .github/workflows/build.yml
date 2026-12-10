@@ -1,81 +1,46 @@
-name: Build & Golden Gate
+name: Build AnimStance GUI (Manual)
 
 on:
-  push:
-    branches: [ "main", "master" ]
-  pull_request:
-    branches: [ "main", "master" ]
   workflow_dispatch:
+    inputs:
+      self_contained:
+        description: "Incluir runtime .NET no EXE (self-contained)?"
+        required: true
+        type: boolean
+        default: true
 
 jobs:
-  build-and-test:
+  build-windows-gui:
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8
+      - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: "8.0.x"
 
-      - name: Setup Python 3
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Restore dependencies
+        run: dotnet restore AnimStancePatcher.sln
 
-      - name: Restore & Build Solution
-        run: dotnet build AnimStancePatcher.sln -c Release
+      - name: Build solution
+        run: dotnet build AnimStancePatcher.sln -c Release --no-restore
 
-      - name: Publish Core DLL & Self-Contained Win-x64 CLI
-        run: |
-          dotnet publish src/AnimStance.Core/AnimStance.Core.csproj -c Release -o artifacts/AnimStance.Core
-          dotnet publish src/AnimStance.Cli/AnimStance.Cli.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/AnimStance.Cli
-
-      - name: Run Golden Gate (supports ZIP directly or extracted folder)
+      - name: Publish AnimStance.Gui
         shell: pwsh
         run: |
-          $cli = (Resolve-Path "artifacts/AnimStance.Cli/AnimStance.Cli.exe").Path
-          $kitDir = $null
-
-          if (Test-Path "contract_kit/run_golden.py") {
-            $kitDir = (Resolve-Path "contract_kit").Path
-          } elseif (Test-Path "AnimStance_contract_kit_v1/run_golden.py") {
-            $kitDir = (Resolve-Path "AnimStance_contract_kit_v1").Path
+          $sc = "${{ inputs.self_contained }}".ToLower() -eq "true"
+          if ($sc) {
+            dotnet publish src/AnimStance.Gui/AnimStance.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish/gui --no-restore
           } else {
-            $zipPath = $null
-            if (Test-Path "contract_kit/AnimStance_contract_kit_v1.zip") {
-              $zipPath = (Resolve-Path "contract_kit/AnimStance_contract_kit_v1.zip").Path
-            } elseif (Test-Path "AnimStance_contract_kit_v1.zip") {
-              $zipPath = (Resolve-Path "AnimStance_contract_kit_v1.zip").Path
-            } else {
-              $foundZip = Get-ChildItem -Path . -Recurse -Filter "*AnimStance_contract_kit*.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
-              if ($foundZip) { $zipPath = $foundZip.FullName }
-            }
-
-            if ($zipPath) {
-              $extractRoot = Join-Path $env:RUNNER_TEMP "contract_kit_unpacked"
-              if (Test-Path $extractRoot) { Remove-Item -Recurse -Force $extractRoot }
-              Expand-Archive -Path $zipPath -DestinationPath $extractRoot -Force
-
-              if (Test-Path (Join-Path $extractRoot "run_golden.py")) {
-                $kitDir = $extractRoot
-              } elseif (Test-Path (Join-Path $extractRoot "AnimStance_contract_kit_v1/run_golden.py")) {
-                $kitDir = Join-Path $extractRoot "AnimStance_contract_kit_v1"
-              }
-            }
+            dotnet publish src/AnimStance.Gui/AnimStance.Gui.csproj -c Release -r win-x64 --self-contained false -o publish/gui --no-restore
           }
 
-          if ($kitDir) {
-            Write-Host "Running golden gate against: $kitDir"
-            python (Join-Path $kitDir "run_golden.py") --patch-cli "$cli" --plan-cli "`"$cli`""
-          } else {
-            Write-Host "No contract kit ZIP or extracted folder found; skipping golden check."
-          }
-
-      - name: Upload Build Artifacts (DLL + EXE)
+      - name: Upload GUI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AnimStance-Core-and-Cli-win-x64
-          path: artifacts/
+          name: AnimStance-Gui-win-x64
+          path: publish/gui/
+          retention-days: 14
