@@ -330,7 +330,7 @@ public static class TextPatcher
                 string obj = SelectorObject(plugin, effectLocal, I, u, NL);
                 outText = string.Concat(
                     baseText.AsSpan(0, t2.ArrOpen + 1),
-                    NL, I, obj, NL, keyIndent,
+                    NL.AsSpan(), I.AsSpan(), obj.AsSpan(), NL.AsSpan(), keyIndent.AsSpan(),
                     baseText.AsSpan(t2.ArrClose));
             }
             else
@@ -339,7 +339,7 @@ public static class TextPatcher
                 int lastEnd = els[^1].E;
                 outText = string.Concat(
                     baseText.AsSpan(0, lastEnd),
-                    ",", NL, I, obj,
+                    ",".AsSpan(), NL.AsSpan(), I.AsSpan(), obj.AsSpan(),
                     baseText.AsSpan(lastEnd));
             }
         }
@@ -354,9 +354,9 @@ public static class TextPatcher
             string ins = NL + K + "\"conditions\": [" + NL + I + SelectorObject(plugin, effectLocal, I, u, NL) + NL + K + "]" + (emptyObj ? "" : ",");
 
             if (emptyObj)
-                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins, NL, objIndent, baseText.AsSpan(after));
+                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins.AsSpan(), NL.AsSpan(), objIndent.AsSpan(), baseText.AsSpan(after));
             else
-                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins, baseText.AsSpan(t2.ObjOpen + 1));
+                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins.AsSpan(), baseText.AsSpan(t2.ObjOpen + 1));
         }
 
         return new PatchResult(true, true, outText, removed ? "replaced an existing selector" : string.Empty);
