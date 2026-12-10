@@ -91,7 +91,11 @@ public static class Program
 
         string inputPath = Path.GetFullPath(positional[0]);
         string outputPath = Path.GetFullPath(positional[1]);
-        string raw = File.ReadAllText(inputPath, Utf8NoBom);
+        byte[] rawBytes = File.ReadAllBytes(inputPath);
+        bool hasUtf8Bom = rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF;
+        string raw = hasUtf8Bom
+            ? Encoding.UTF8.GetString(rawBytes, 3, rawBytes.Length - 3)
+            : Encoding.UTF8.GetString(rawBytes);
 
         PatchResult res;
         if (string.Equals(kind, "oar", StringComparison.OrdinalIgnoreCase))
@@ -123,7 +127,18 @@ public static class Program
             Directory.CreateDirectory(outDir);
 
         string tmpPath = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(tmpPath, res.Text, Utf8NoBom);
+        byte[] bodyBytes = Encoding.UTF8.GetBytes(res.Text);
+        if (hasUtf8Bom)
+        {
+            var outBytes = new byte[3 + bodyBytes.Length];
+            outBytes[0] = 0xEF; outBytes[1] = 0xBB; outBytes[2] = 0xBF;
+            Buffer.BlockCopy(bodyBytes, 0, outBytes, 3, bodyBytes.Length);
+            File.WriteAllBytes(tmpPath, outBytes);
+        }
+        else
+        {
+            File.WriteAllBytes(tmpPath, bodyBytes);
+        }
         File.Move(tmpPath, outputPath, overwrite: true);
         return 0;
     }
