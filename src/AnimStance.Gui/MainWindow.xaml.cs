@@ -416,13 +416,10 @@ public partial class MainWindow : Window
             : TextPatcher.OarAddSelector(raw, _registry.PluginName, previewEffect);
 
         string headerNote = item.AllTargetFilePaths.Count > 1
-            ? $"; [Pack agrupado: {item.AllTargetFilePaths.Count} variantes/direcionais receberão este mesmo slot]
-"
+            ? $"; [Pack agrupado: {item.AllTargetFilePaths.Count} variantes/direcionais receberão este mesmo slot]\n"
             : string.Empty;
 
-        PatchPreviewBox.Text = headerNote + (patched.Ok ? patched.Text : $"Recusado: {patched.Note}
-
-{raw}");
+        PatchPreviewBox.Text = headerNote + (patched.Ok ? patched.Text : $"Recusado: {patched.Note}\n\n{raw}");
 
         int previewSlot = Math.Max(1, SlotPool.SlotFromEffect(previewEffect));
         uint spellId = SlotPool.SlotSpell(previewSlot);
@@ -430,16 +427,11 @@ public partial class MainWindow : Window
         int packNum = _registry.NextPackNumber;
 
         FragmentPreviewBox.Text =
-            $"; pack{packNum:D3}-{ModAnalyzer.Slug(item.MenuName)}.ini
-" +
-            $"[Category.{item.CategoryId}]
-" +
-            $"Label={catLabel}
-" +
-            $"Style0=Default (MCO)|0
-" +
-            $"Style{previewSlot}={packNum}. {item.MenuName}|0x{spellId:X}
-";
+            $"; pack{packNum:D3}-{ModAnalyzer.Slug(item.MenuName)}.ini\n" +
+            $"[Category.{item.CategoryId}]\n" +
+            $"Label={catLabel}\n" +
+            $"Style0=Default (MCO)|0\n" +
+            $"Style{previewSlot}={packNum}. {item.MenuName}|0x{spellId:X}\n";
     }
 
     private void ApplySelected_Click(object sender, RoutedEventArgs e)
@@ -527,16 +519,12 @@ public partial class MainWindow : Window
             RefreshRegistryState();
             StatusText.Text = $"Concluído: {appliedCount} conjunto(s) gravado(s) em '{outRoot}' (inclui SKSE/Plugins/AnimStance.d/*.ini).";
             MessageBox.Show(this,
-                $"Aplicados {appliedCount} conjunto(s) em:
-{outRoot}
-
-Ativa essa pasta no MO2 abaixo do pack e do AnimStance.",
+                $"Aplicados {appliedCount} conjunto(s) em:\n{outRoot}\n\nAtiva essa pasta no MO2 abaixo do pack e do AnimStance.",
                 "AnimStance Patcher", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Erro durante a aplicação:
-{ex.Message}", "Erro",
+            MessageBox.Show(this, $"Erro durante a aplicação:\n{ex.Message}", "Erro",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
