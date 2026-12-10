@@ -357,6 +357,8 @@ public partial class MainWindow : Window
                     ? $"{ModAnalyzer.CleanModName(item.ModName)} {ShortWeaponLabel(item.CategoryId)}"
                     : item.MenuName.Trim();
 
+                int catExistingCount = _registry.Styles.Count(s =>
+                    string.Equals(s.CategoryId, item.CategoryId, StringComparison.OrdinalIgnoreCase));
                 StanceRegistry.WriteFragment(
                     outputDataRoot: outRoot,
                     packNumber: packNumber,
@@ -364,7 +366,8 @@ public partial class MainWindow : Window
                     categoryId: item.CategoryId,
                     slot: slot,
                     plugin: _registry.PluginName,
-                    patchedRelativePaths: new[] { item.RelativeTarget });
+                    patchedRelativePaths: new[] { item.RelativeTarget },
+                    existingStylesInCategory: catExistingCount);
 
                 packNumber++;
                 appliedCount++;

@@ -40,7 +40,7 @@ public static class StanceRegistry
     {
         string plugin = "AnimStanceLE.esp";
         var styles = new List<RegisteredStyle>();
-        var usedSlots = new HashSet<int> { 1, 2 }; // Slots 1 & 2 are reserved by built-in Unarmed styles
+        var usedSlots = new HashSet<int>();
         int maxPackNumber = 0;
 
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -191,7 +191,8 @@ public static class StanceRegistry
         string categoryId,
         int slot,
         string plugin = "AnimStanceLE.esp",
-        IEnumerable<string>? patchedRelativePaths = null)
+        IEnumerable<string>? patchedRelativePaths = null,
+        int existingStylesInCategory = 0)
     {
         string fragDir = Path.Combine(Path.GetFullPath(outputDataRoot), "SKSE", "Plugins", "AnimStance.d");
         Directory.CreateDirectory(fragDir);
@@ -216,10 +217,15 @@ public static class StanceRegistry
                 lines.Add($"; patched: {p}");
         }
 
+        int styleIndex = existingStylesInCategory + 1;
         lines.Add($"[Category.{categoryId}]");
         lines.Add($"Label={catLabel}");
-        lines.Add("Style0=Default (MCO)|0");
-        lines.Add($"Style{slot}={label}|0x{spellId:X}");
+        if (styleIndex == 1)
+        {
+            lines.Add("Style1=Default (MCO)|0");
+            styleIndex = 2;
+        }
+        lines.Add($"Style{styleIndex}={label}|0x{spellId:X}");
 
         string fileName = $"pack{packNumber:D3}-{ModAnalyzer.Slug(styleName)}.ini";
         string fullPath = Path.Combine(fragDir, fileName);

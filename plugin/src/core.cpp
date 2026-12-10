@@ -153,10 +153,12 @@ bool parse_config(const std::string& text, Config& out, std::string& err, std::v
 }
 
 const char* default_ini_text() {
-    return "; AnimStance LE styles. One [Category.<Id>] per weapon type; Style<N>=Name|local FormID of the selector\n"
-           "; ability in the selector plugin (0 = the pack's default animations, no selector).\n"
-           "[General]\nPlugin=AnimStanceLE.esp\nHotkey=0\n\n"
-           "[Category.Unarmed]\nLabel=Unarmed\nStyle1=Default (MCO)|0\nStyle2=Unarmed Moveset|0x810\nStyle3=Brawler (For Honor)|0x811\n";
+    return "; AnimStance LE - clean base configuration (styles are added via Data/SKSE/Plugins/AnimStance.d/*.ini)
+"
+           "[General]
+Plugin=AnimStanceLE.esp
+Hotkey=0
+";
 }
 
 const std::vector<std::string>& known_category_ids() {
