@@ -262,10 +262,10 @@ public static class ModAnalyzer
     private static readonly Regex RxMco = new(@"^\s*MCO[\s_\-:]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxSlug = new(@"[^a-z0-9]+", RegexOptions.Compiled);
 
-    private static readonly Regex RxDarRight = new(@"(NOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxDarLeft = new(@"(NOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarRight = new(@"(\bNOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarLeft = new(@"(\bNOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarRightEmpty = new(@"IsEquippedRightType\s*\(\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxDarShield = new(@"(NOT\s+)?(?:IsEquippedLeftHasKeyword|IsEquippedHasKeyword)\s*\([^)]*ArmorShield[^)]*\)|(NOT\s+)?HasShield\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarShield = new(@"(\bNOT\s+)?(?:IsEquippedLeftHasKeyword|IsEquippedHasKeyword)\s*\([^)]*ArmorShield[^)]*\)|(\bNOT\s+)?HasShield\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxIsWorn = new(@"IsWorn\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly string[] NonCombatConditions =
@@ -341,14 +341,11 @@ public static class ModAnalyzer
     /// </summary>
     public static CombatClassification ClassifyDar(string condText, string hintName, IEnumerable<string>? hkxFileNames = null)
     {
-        var bodyLines = condText.Split(new[] { "
-", "
-", "" }, StringSplitOptions.None)
+        var bodyLines = condText.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
             .Select(l => l.Trim())
             .Where(l => l.Length > 0 && !l.StartsWith(';'))
             .ToList();
-        string body = string.Join("
-", bodyLines);
+        string body = string.Join("\n", bodyLines);
 
         bool isSpecific = RxIsWorn.IsMatch(body);
 
@@ -504,11 +501,10 @@ public static class ModAnalyzer
         if (LooksLikeNonCombat(rawText, hkxFileNames) && !HasCombatEvidence(rawText, hkxFileNames))
             return new CombatClassification(false, string.Empty, string.Empty, "Animação fora de combate (corrida/idle/cenário)", isSpecific);
 
-        string combined = $"{rawText}
-{hintName}";
+        string combined = $"{rawText}\n{hintName}";
 
         bool hasShield = combined.Contains("ArmorShield", StringComparison.OrdinalIgnoreCase) ||
-                         Regex.IsMatch(hintName, @"shield", RegexOptions.IgnoreCase);
+                         Regex.IsMatch(hintName,@"\bshield\b", RegexOptions.IgnoreCase);
 
         if (ContainsAny(combined, "WeapTypeGreatsword", "2hm_", "greatsword"))
             return new CombatClassification(true, "TwoHandSword", "Greatsword 2H", string.Empty, isSpecific);
@@ -809,7 +805,7 @@ public static class ModAnalyzer
                             if (!low.ContainsKey("config.json") && !low.ContainsKey("user.json"))
                                 continue;
 
-                            string relDir = Path.GetRelativePath(baseDir, curFolder).Replace('\', '/');
+                            string relDir = Path.GetRelativePath(baseDir, curFolder).Replace('\\', '/');
 
                             if (string.Equals(Path.GetFullPath(curFolder), rootFull, StringComparison.OrdinalIgnoreCase))
                             {
@@ -869,15 +865,12 @@ public static class ModAnalyzer
                             continue;
 
                         string fullFile = Path.Combine(curFolder, condFile);
-                        string relPath = Path.GetRelativePath(baseDir, fullFile).Replace('\', '/');
+                        string relPath = Path.GetRelativePath(baseDir, fullFile).Replace('\\', '/');
                         string txt = ReadUtf8Sig(fullFile);
 
-                        var bodyLines = txt.Split(new[] { "
-", "
-", "" }, StringSplitOptions.None)
+                        var bodyLines = txt.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
                             .Where(l => !l.TrimStart().StartsWith(';'));
-                        string body = string.Join("
-", bodyLines);
+                        string body = string.Join("\n", bodyLines);
                         bool hasOr = TextPatcher.DarHasOr(body);
 
                         var right = new List<int>();
@@ -976,9 +969,7 @@ public static class ModAnalyzer
                 fragment = new FragmentPlan
                 {
                     File = $"pack{number:D3}-{Slug(displayName)}.ini",
-                    Text = string.Join("
-", fragLines) + "
-"
+                    Text = string.Join("\n", fragLines) + "\n"
                 };
             }
 
