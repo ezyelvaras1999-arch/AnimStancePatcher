@@ -32,7 +32,7 @@ public static class TextPatcher
     private readonly record struct DarHit(int B, int E, uint Value);
 
     private static int BomLen(string s) =>
-        s.Length >= 1 && s[0] == '\uFEFF' ? 1 : 0;
+        s.Length >= 1 && (s[0] == '\uFEFF' || s[0] == '\uFFFD') ? 1 : 0;
 
     private static bool IsWs(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
 
@@ -282,11 +282,45 @@ public static class TextPatcher
             bool hasNext = after < t.ArrClose && cur[after] == ',';
 
             if (hasPrev)
+            {
                 cur.Remove(before - 1, sp.E - (before - 1));
+            }
             else if (hasNext)
-                cur.Remove(sp.B, (after + 1) - sp.B);
+            {
+                int removeEnd = after + 1;
+                while (removeEnd < cur.Length && (cur[removeEnd] == ' ' || cur[removeEnd] == '\t'))
+                    removeEnd++;
+                if (removeEnd < cur.Length && cur[removeEnd] == '\r') removeEnd++;
+                if (removeEnd < cur.Length && cur[removeEnd] == '\n') removeEnd++;
+                cur.Remove(sp.B, removeEnd - sp.B);
+            }
             else
-                cur.Remove(sp.B, sp.E - sp.B);
+            {
+                int remStart = sp.B;
+                int remEnd = sp.E;
+                int lineStart = cur.ToString().LastIndexOf('\n', Math.Max(0, sp.B - 1));
+                lineStart = lineStart < 0 ? 0 : lineStart + 1;
+                string prefix = cur.ToString(lineStart, sp.B - lineStart);
+                bool onlyWsBefore = true;
+                for (int idx = 0; idx < prefix.Length; idx++)
+                    if (prefix[idx] != ' ' && prefix[idx] != '\t') { onlyWsBefore = false; break; }
+
+                int lineEnd = cur.ToString().IndexOf('\n', sp.E);
+                int nextLineStart = lineEnd < 0 ? cur.Length : lineEnd + 1;
+                string suffix = cur.ToString(sp.E, (lineEnd < 0 ? cur.Length : lineEnd) - sp.E);
+                bool onlyWsAfter = true;
+                for (int idx = 0; idx < suffix.Length; idx++)
+                    if (suffix[idx] != ' ' && suffix[idx] != '\t' && suffix[idx] != '\r') { onlyWsAfter = false; break; }
+
+                if (onlyWsBefore && onlyWsAfter && lineEnd >= 0)
+                {
+                    cur.Remove(lineStart, nextLineStart - lineStart);
+                }
+                else
+                {
+                    cur.Remove(remStart, remEnd - remStart);
+                }
+            }
 
             changed = true;
         }
@@ -332,9 +366,11 @@ public static class TextPatcher
             }
             else
             {
-                string obj = SelectorObject(plugin, effectLocal, I, u, NL);
+                string lastIndent = LineIndent(baseText, els[^1].B);
+                string itemIndent = string.IsNullOrEmpty(lastIndent) ? I : lastIndent;
+                string obj = SelectorObject(plugin, effectLocal, itemIndent, u, NL);
                 int lastEnd = els[^1].E;
-                outText = baseText[..lastEnd] + "," + NL + I + obj + baseText[lastEnd..];
+                outText = baseText[..lastEnd] + "," + NL + itemIndent + obj + baseText[lastEnd..];
             }
         }
         else
