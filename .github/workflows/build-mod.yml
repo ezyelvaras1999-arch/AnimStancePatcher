@@ -21,16 +21,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++-mingw-w64-i686
 
-      - name: Verify or generate AnimStanceLE.esp
+      - name: Generate AnimStanceLE.esp
         run: |
-          mkdir -p Data
-          if [ -f tools/make_esp.py ]; then
-            python tools/make_esp.py Data
-          fi
+          mkdir -p Data/SKSE/Plugins/AnimStance.d
+          python tools/make_esp.py Data
+
+      - name: Run plugin core tests
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -o /tmp/as_core_test plugin/tests/test_core.cpp plugin/src/core.cpp
+          /tmp/as_core_test
 
       - name: Build 32-bit AnimStance.dll
         run: |
-          mkdir -p plugin/build Data/SKSE/Plugins/AnimStance.d
+          mkdir -p plugin/build
           i686-w64-mingw32-g++ -std=c++17 -O2 -Wall -Wextra -fno-exceptions -fno-rtti -shared -static -static-libgcc -static-libstdc++ \
             -o plugin/build/AnimStance.dll \
             plugin/src/core.cpp plugin/src/game.cpp plugin/src/render.cpp plugin/src/plugin.cpp \
@@ -50,6 +53,8 @@ jobs:
               for root, dirs, files in os.walk("Data"):
                   dirs.sort()
                   for fn in sorted(files):
+                      if fn == ".gitkeep":
+                          continue
                       full = os.path.join(root, fn)
                       zf.write(full, os.path.relpath(full, "Data").replace(os.sep, "/"))
           print("Packaged:", out_zip)
