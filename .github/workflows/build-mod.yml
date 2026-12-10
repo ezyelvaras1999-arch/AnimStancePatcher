@@ -1,0 +1,63 @@
+name: Build AnimStance Mod (Manual)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-skyrim-mod:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install MinGW-w64 (32-bit)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-i686
+
+      - name: Verify or generate AnimStanceLE.esp
+        run: |
+          mkdir -p Data
+          if [ -f tools/make_esp.py ]; then
+            python tools/make_esp.py Data
+          fi
+
+      - name: Build 32-bit AnimStance.dll
+        run: |
+          mkdir -p plugin/build Data/SKSE/Plugins/AnimStance.d
+          i686-w64-mingw32-g++ -std=c++17 -O2 -Wall -Wextra -fno-exceptions -fno-rtti -shared -static -static-libgcc -static-libstdc++ \
+            -o plugin/build/AnimStance.dll \
+            plugin/src/core.cpp plugin/src/game.cpp plugin/src/render.cpp plugin/src/plugin.cpp \
+            -lgdi32 -luser32 -s
+          cp plugin/build/AnimStance.dll Data/SKSE/Plugins/AnimStance.dll
+
+      - name: Package installable mod zip
+        run: |
+          python - <<'PY'
+          import os, zipfile
+          ver = "0.6.0-dev"
+          if os.path.exists("VERSION"):
+              ver = open("VERSION", encoding="utf-8").read().strip() or ver
+          os.makedirs("dist", exist_ok=True)
+          out_zip = f"dist/AnimStanceLE_{ver}.zip"
+          with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+              for root, dirs, files in os.walk("Data"):
+                  dirs.sort()
+                  for fn in sorted(files):
+                      full = os.path.join(root, fn)
+                      zf.write(full, os.path.relpath(full, "Data").replace(os.sep, "/"))
+          print("Packaged:", out_zip)
+          PY
+
+      - name: Upload Skyrim mod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimStance-Skyrim-Mod
+          path: dist/*.zip
+          retention-days: 14
