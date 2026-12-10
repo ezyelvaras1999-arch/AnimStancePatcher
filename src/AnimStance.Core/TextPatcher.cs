@@ -287,39 +287,11 @@ public static class TextPatcher
             }
             else if (hasNext)
             {
-                int removeEnd = after + 1;
-                while (removeEnd < cur.Length && (cur[removeEnd] == ' ' || cur[removeEnd] == '\t'))
-                    removeEnd++;
-                if (removeEnd < cur.Length && cur[removeEnd] == '\r') removeEnd++;
-                if (removeEnd < cur.Length && cur[removeEnd] == '\n') removeEnd++;
-                cur.Remove(sp.B, removeEnd - sp.B);
+                cur.Remove(sp.B, (after + 1) - sp.B);
             }
             else
             {
-                int remStart = sp.B;
-                int remEnd = sp.E;
-                int lineStart = cur.ToString().LastIndexOf('\n', Math.Max(0, sp.B - 1));
-                lineStart = lineStart < 0 ? 0 : lineStart + 1;
-                string prefix = cur.ToString(lineStart, sp.B - lineStart);
-                bool onlyWsBefore = true;
-                for (int idx = 0; idx < prefix.Length; idx++)
-                    if (prefix[idx] != ' ' && prefix[idx] != '\t') { onlyWsBefore = false; break; }
-
-                int lineEnd = cur.ToString().IndexOf('\n', sp.E);
-                int nextLineStart = lineEnd < 0 ? cur.Length : lineEnd + 1;
-                string suffix = cur.ToString(sp.E, (lineEnd < 0 ? cur.Length : lineEnd) - sp.E);
-                bool onlyWsAfter = true;
-                for (int idx = 0; idx < suffix.Length; idx++)
-                    if (suffix[idx] != ' ' && suffix[idx] != '\t' && suffix[idx] != '\r') { onlyWsAfter = false; break; }
-
-                if (onlyWsBefore && onlyWsAfter && lineEnd >= 0)
-                {
-                    cur.Remove(lineStart, nextLineStart - lineStart);
-                }
-                else
-                {
-                    cur.Remove(remStart, remEnd - remStart);
-                }
+                cur.Remove(sp.B, sp.E - sp.B);
             }
 
             changed = true;
