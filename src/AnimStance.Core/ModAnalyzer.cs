@@ -410,7 +410,7 @@ public static class ModAnalyzer
     /// </summary>
     public static CombatClassification ClassifyOar(string jsonText, string hintName, IEnumerable<string>? hkxFileNames = null)
     {
-        bool isSpecific = jsonText.Contains(""IsWorn"", StringComparison.OrdinalIgnoreCase);
+        bool isSpecific = jsonText.Contains("\"IsWorn\"", StringComparison.OrdinalIgnoreCase);
 
         var rightTypes = new List<int>();
         var leftTypes = new List<int>();
