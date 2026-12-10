@@ -21,12 +21,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++-mingw-w64-i686
 
-      - name: Generate AnimStanceLE.esp
+      - name: Generate AnimStanceLE.esp and SKSE structure
         run: |
           mkdir -p Data/SKSE/Plugins/AnimStance.d
           python tools/make_esp.py Data
 
-      - name: Run plugin core tests
+      - name: Run plugin core unit tests
         run: |
           g++ -std=c++17 -O1 -Wall -Wextra -o /tmp/as_core_test plugin/tests/test_core.cpp plugin/src/core.cpp
           /tmp/as_core_test
