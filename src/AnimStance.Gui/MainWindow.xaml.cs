@@ -160,7 +160,7 @@ public partial class MainWindow : Window
 
         foreach (string modRoot in modRoots)
         {
-            string modName = Path.GetFileName(modRoot.TrimEnd('/', '\'));
+            string modName = Path.GetFileName(modRoot.TrimEnd('/', '\\'));
             string cleanBaseName = ModAnalyzer.CleanModName(modName);
             string baseDir = ResolveBaseDataDir(modRoot);
             string? animsDir = FindSubDirCaseInsensitive(baseDir, "meshes", "actors", "character", "animations");
@@ -278,8 +278,8 @@ public partial class MainWindow : Window
                         uint? existingEff = allPatched ? primary.ExistingEff : null;
 
                         string relTarget = items.Count == 1
-                            ? Path.GetRelativePath(baseDir, primary.FilePath).Replace('\', '/')
-                            : $"{Path.GetRelativePath(baseDir, packFolder).Replace('\', '/')} ({items.Count} variantes)";
+                            ? Path.GetRelativePath(baseDir, primary.FilePath).Replace('\\', '/')
+                            : $"{Path.GetRelativePath(baseDir, packFolder).Replace('\\', '/')} ({items.Count} variantes)";
 
                         string status = allPatched
                             ? $"Já patcheado (0x{existingEff:X})"
@@ -491,7 +491,7 @@ public partial class MainWindow : Window
                         continue;
                     }
 
-                    string relFile = Path.GetRelativePath(item.BaseDir, targetFile).Replace('\', '/');
+                    string relFile = Path.GetRelativePath(item.BaseDir, targetFile).Replace('\\', '/');
                     string destFile = Path.Combine(outRoot, relFile.Replace('/', Path.DirectorySeparatorChar));
                     string? destDir = Path.GetDirectoryName(destFile);
                     if (!string.IsNullOrEmpty(destDir))
