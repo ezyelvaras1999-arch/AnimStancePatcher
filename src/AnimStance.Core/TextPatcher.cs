@@ -328,19 +328,13 @@ public static class TextPatcher
             if (els.Count == 0)
             {
                 string obj = SelectorObject(plugin, effectLocal, I, u, NL);
-                outText = string.Concat(
-                    baseText.AsSpan(0, t2.ArrOpen + 1),
-                    NL.AsSpan(), I.AsSpan(), obj.AsSpan(), NL.AsSpan(), keyIndent.AsSpan(),
-                    baseText.AsSpan(t2.ArrClose));
+                outText = baseText[..(t2.ArrOpen + 1)] + NL + I + obj + NL + keyIndent + baseText[t2.ArrClose..];
             }
             else
             {
                 string obj = SelectorObject(plugin, effectLocal, I, u, NL);
                 int lastEnd = els[^1].E;
-                outText = string.Concat(
-                    baseText.AsSpan(0, lastEnd),
-                    ",".AsSpan(), NL.AsSpan(), I.AsSpan(), obj.AsSpan(),
-                    baseText.AsSpan(lastEnd));
+                outText = baseText[..lastEnd] + "," + NL + I + obj + baseText[lastEnd..];
             }
         }
         else
@@ -354,9 +348,9 @@ public static class TextPatcher
             string ins = NL + K + "\"conditions\": [" + NL + I + SelectorObject(plugin, effectLocal, I, u, NL) + NL + K + "]" + (emptyObj ? "" : ",");
 
             if (emptyObj)
-                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins.AsSpan(), NL.AsSpan(), objIndent.AsSpan(), baseText.AsSpan(after));
+                outText = baseText[..(t2.ObjOpen + 1)] + ins + NL + objIndent + baseText[after..];
             else
-                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins.AsSpan(), baseText.AsSpan(t2.ObjOpen + 1));
+                outText = baseText[..(t2.ObjOpen + 1)] + ins + baseText[(t2.ObjOpen + 1)..];
         }
 
         return new PatchResult(true, true, outText, removed ? "replaced an existing selector" : string.Empty);
@@ -542,7 +536,7 @@ public static class TextPatcher
         string line = $"HasMagicEffect(\"{plugin}\"|0x{HexUpper(effectLocal)})";
         if (DarHasContent(baseText)) line += " AND";
 
-        string outText = string.Concat(baseText.AsSpan(0, b), line, NL, baseText.AsSpan(b));
+        string outText = baseText[..b] + line + NL + baseText[b..];
         return new PatchResult(true, true, outText, replaced ? "replaced an existing selector" : string.Empty);
     }
 }
