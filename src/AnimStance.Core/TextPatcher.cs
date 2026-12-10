@@ -235,13 +235,13 @@ public static class TextPatcher
     {
         var sb = new StringBuilder();
         sb.Append('{').Append(NL);
-        sb.Append(I).Append(u).Append(""condition": "HasMagicEffect",").Append(NL);
-        sb.Append(I).Append(u).Append(""requiredVersion": "1.0.0.0",").Append(NL);
-        sb.Append(I).Append(u).Append(""Magic effect": {").Append(NL);
-        sb.Append(I).Append(u).Append(u).Append(""pluginName": "").Append(plugin).Append("",").Append(NL);
-        sb.Append(I).Append(u).Append(u).Append(""formID": "").Append(HexUpper(effect)).Append('"').Append(NL);
+        sb.Append(I).Append(u).Append("\"condition\": \"HasMagicEffect\",").Append(NL);
+        sb.Append(I).Append(u).Append("\"requiredVersion\": \"1.0.0.0\",").Append(NL);
+        sb.Append(I).Append(u).Append("\"Magic effect\": {").Append(NL);
+        sb.Append(I).Append(u).Append(u).Append("\"pluginName\": \"").Append(plugin).Append("\",").Append(NL);
+        sb.Append(I).Append(u).Append(u).Append("\"formID\": \"").Append(HexUpper(effect)).Append('"').Append(NL);
         sb.Append(I).Append(u).Append("},").Append(NL);
-        sb.Append(I).Append(u).Append(""Active effects only": false").Append(NL);
+        sb.Append(I).Append(u).Append("\"Active effects only\": false").Append(NL);
         sb.Append(I).Append('}');
         return sb.ToString();
     }
@@ -297,7 +297,7 @@ public static class TextPatcher
     {
         if (!PluginIsSafe(plugin)) return PatchResult.Refused(json, "unsafe plugin name");
         if (!ScanTop(json, out var t)) return PatchResult.Refused(json, "not a JSON object");
-        if (t.NotArray) return PatchResult.Refused(json, ""conditions" is not an array");
+        if (t.NotArray) return PatchResult.Refused(json, "\"conditions\" is not an array");
 
         uint existing = OarFindSelector(json, plugin);
         if (existing == effectLocal)
@@ -330,7 +330,7 @@ public static class TextPatcher
                 string obj = SelectorObject(plugin, effectLocal, I, u, NL);
                 outText = string.Concat(
                     baseText.AsSpan(0, t2.ArrOpen + 1),
-                    NL, I, obj, NL, keyIndent,
+                    NL.AsSpan(), I.AsSpan(), obj.AsSpan(), NL.AsSpan(), keyIndent.AsSpan(),
                     baseText.AsSpan(t2.ArrClose));
             }
             else
@@ -339,7 +339,7 @@ public static class TextPatcher
                 int lastEnd = els[^1].E;
                 outText = string.Concat(
                     baseText.AsSpan(0, lastEnd),
-                    ",", NL, I, obj,
+                    ",".AsSpan(), NL.AsSpan(), I.AsSpan(), obj.AsSpan(),
                     baseText.AsSpan(lastEnd));
             }
         }
@@ -351,12 +351,12 @@ public static class TextPatcher
             string u = objIndent.Contains('\t') ? "\t" : "    ";
             string K = objIndent + u;
             string I = K + u;
-            string ins = NL + K + ""conditions": [" + NL + I + SelectorObject(plugin, effectLocal, I, u, NL) + NL + K + "]" + (emptyObj ? "" : ",");
+            string ins = NL + K + "\"conditions\": [" + NL + I + SelectorObject(plugin, effectLocal, I, u, NL) + NL + K + "]" + (emptyObj ? "" : ",");
 
             if (emptyObj)
-                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins, NL, objIndent, baseText.AsSpan(after));
+                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins.AsSpan(), NL.AsSpan(), objIndent.AsSpan(), baseText.AsSpan(after));
             else
-                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins, baseText.AsSpan(t2.ObjOpen + 1));
+                outText = string.Concat(baseText.AsSpan(0, t2.ObjOpen + 1), ins.AsSpan(), baseText.AsSpan(t2.ObjOpen + 1));
         }
 
         return new PatchResult(true, true, outText, removed ? "replaced an existing selector" : string.Empty);
