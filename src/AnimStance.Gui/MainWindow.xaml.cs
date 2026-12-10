@@ -2,15 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using AnimStance.Core;
 using Microsoft.Win32;
 
@@ -32,8 +31,10 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
     public string BaseDir { get; init; } = string.Empty;
     public string Kind { get; init; } = "dar"; // "dar" or "oar"
     public string TargetFilePath { get; init; } = string.Empty;
+    public IReadOnlyList<string> AllTargetFilePaths { get; init; } = Array.Empty<string>();
     public string RelativeTarget { get; init; } = string.Empty;
     public string CategoryId { get; init; } = "OneHandSword";
+    public string CombinationLabel { get; init; } = "Sword 1H";
     public bool IsSpecificWeapon { get; init; }
     public bool AlreadyPatched { get; init; }
     public uint? ExistingEffectId { get; init; }
@@ -52,9 +53,6 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
 
 public partial class MainWindow : Window
 {
-    private static readonly Regex RxDarRight = new(@"(\bNOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxIsWorn = new(@"\bIsWorn\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
     private readonly ObservableCollection<PatchCandidateItem> _allCandidates = new();
     private RegistrySnapshot _registry = new();
 
@@ -146,6 +144,7 @@ public partial class MainWindow : Window
     {
         RefreshRegistryState();
         _allCandidates.Clear();
+        EditMenuNameBox.Text = string.Empty;
         PatchPreviewBox.Text = string.Empty;
         FragmentPreviewBox.Text = string.Empty;
 
@@ -157,10 +156,11 @@ public partial class MainWindow : Window
 
         bool includeSpecificWeapons = IncludeSpecificWeaponsCheckBox.IsChecked == true;
         var modRoots = DiscoverModRoots(targetPath);
+        int skippedNonCombat = 0;
 
         foreach (string modRoot in modRoots)
         {
-            string modName = Path.GetFileName(modRoot.TrimEnd('/', '\\'));
+            string modName = Path.GetFileName(modRoot.TrimEnd('/', '\'));
             string cleanBaseName = ModAnalyzer.CleanModName(modName);
             string baseDir = ResolveBaseDataDir(modRoot);
             string? animsDir = FindSubDirCaseInsensitive(baseDir, "meshes", "actors", "character", "animations");
@@ -173,95 +173,146 @@ public partial class MainWindow : Window
                 foreach (string condFile in Directory.GetFiles(darCustom, "_conditions.txt", SearchOption.AllDirectories)
                              .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
-                    var (raw, _) = ReadFileWithBom(condFile);
-                    bool isSpecific = RxIsWorn.IsMatch(raw);
-                    if (isSpecific && !includeSpecificWeapons)
-                        continue;
+                    string folder = Path.GetDirectoryName(condFile) ?? string.Empty;
+                    var hkxFiles = Directory.Exists(folder)
+                        ? Directory.GetFiles(folder, "*.hkx").Select(Path.GetFileName).Where(n => n != null).Cast<string>().ToList()
+                        : new List<string>();
 
-                    int rightType = ExtractDarRightType(raw);
-                    string categoryId = MapDarTypeToCategory(rightType);
-                    string shortClass = ShortWeaponLabel(categoryId);
-                    string subFolderName = Path.GetFileName(Path.GetDirectoryName(condFile) ?? string.Empty);
+                    var (raw, _) = ReadFileWithBom(condFile);
+                    string subFolderName = Path.GetFileName(folder);
+                    var cls = ModAnalyzer.ClassifyDar(raw, $"{cleanBaseName} {subFolderName}", hkxFiles);
+
+                    if (!cls.IsCombatWeapon)
+                    {
+                        skippedNonCombat++;
+                        continue;
+                    }
+                    if (cls.IsSpecificWeapon && !includeSpecificWeapons)
+                        continue;
 
                     uint existingEff = TextPatcher.DarFindSelector(raw, _registry.PluginName);
                     bool alreadyPatched = existingEff != 0;
 
                     string status = alreadyPatched
                         ? $"Já patcheado (0x{existingEff:X})"
-                        : isSpecific ? "Arma específica (IsWorn)" : "Pronto";
+                        : cls.IsSpecificWeapon ? "Arma específica (IsWorn)" : "Pronto";
 
                     _allCandidates.Add(new PatchCandidateItem
                     {
-                        Selected = !alreadyPatched && !isSpecific,
+                        Selected = !alreadyPatched && !cls.IsSpecificWeapon,
                         ModName = modName,
                         ModRoot = modRoot,
                         BaseDir = baseDir,
                         Kind = "dar",
                         TargetFilePath = condFile,
+                        AllTargetFilePaths = new[] { condFile },
                         RelativeTarget = $"_CustomConditions/{subFolderName}/_conditions.txt",
-                        CategoryId = categoryId,
-                        IsSpecificWeapon = isSpecific,
+                        CategoryId = cls.CategoryId,
+                        CombinationLabel = cls.CombinationLabel,
+                        IsSpecificWeapon = cls.IsSpecificWeapon,
                         AlreadyPatched = alreadyPatched,
                         ExistingEffectId = alreadyPatched ? existingEff : null,
                         StatusLabel = status,
-                        MenuName = $"{cleanBaseName} {shortClass}".Trim()
+                        MenuName = ModAnalyzer.SuggestMenuName(cleanBaseName, cls.CombinationLabel)
                     });
                 }
             }
 
-            // 2) OAR config.json / user.json subfolders
+            // 2) OAR packs (groups directional/variant subfolders belonging to the same OAR pack folder)
             string? oarDir = FindSubDirCaseInsensitive(animsDir, "OpenAnimationReplacer");
             if (oarDir != null)
             {
                 foreach (string packFolder in Directory.GetDirectories(oarDir).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
+                    string packFolderName = Path.GetFileName(packFolder);
+                    string oarDisplayPackName = ReadOarPackDisplayName(packFolder, packFolderName);
+
+                    var subJsonFiles = new List<string>();
                     foreach (string subDir in Directory.GetDirectories(packFolder, "*", SearchOption.AllDirectories)
                                  .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                     {
                         string userJson = Path.Combine(subDir, "user.json");
                         string cfgJson = Path.Combine(subDir, "config.json");
                         string? chosen = File.Exists(userJson) ? userJson : (File.Exists(cfgJson) ? cfgJson : null);
-                        if (chosen == null) continue;
+                        if (chosen != null)
+                            subJsonFiles.Add(chosen);
+                    }
 
-                        var (raw, _) = ReadFileWithBom(chosen);
-                        bool isSpecific = raw.Contains("\"IsWorn\"", StringComparison.OrdinalIgnoreCase);
-                        if (isSpecific && !includeSpecificWeapons)
+                    if (subJsonFiles.Count == 0)
+                        continue;
+
+                    // Classify each subfolder JSON
+                    var classifiedSubs = new List<(string FilePath, CombatClassification Cls, uint ExistingEff)>();
+                    foreach (string jsonPath in subJsonFiles)
+                    {
+                        string subDir = Path.GetDirectoryName(jsonPath) ?? string.Empty;
+                        var hkxFiles = Directory.Exists(subDir)
+                            ? Directory.GetFiles(subDir, "*.hkx").Select(Path.GetFileName).Where(n => n != null).Cast<string>().ToList()
+                            : new List<string>();
+
+                        var (raw, _) = ReadFileWithBom(jsonPath);
+                        string subFolderName = Path.GetFileName(subDir);
+                        var cls = ModAnalyzer.ClassifyOar(raw, $"{oarDisplayPackName} {subFolderName}", hkxFiles);
+                        if (!cls.IsCombatWeapon)
+                        {
+                            skippedNonCombat++;
+                            continue;
+                        }
+                        if (cls.IsSpecificWeapon && !includeSpecificWeapons)
                             continue;
 
-                        int oarType = ExtractOarRightType(raw);
-                        string categoryId = MapOarTypeToCategory(oarType);
-                        string shortClass = ShortWeaponLabel(categoryId);
-                        string relTarget = Path.GetRelativePath(baseDir, chosen).Replace('\\', '/');
-
                         uint existingEff = TextPatcher.OarFindSelector(raw, _registry.PluginName);
-                        bool alreadyPatched = existingEff != 0;
+                        classifiedSubs.Add((jsonPath, cls, existingEff));
+                    }
 
-                        string status = alreadyPatched
+                    if (classifiedSubs.Count == 0)
+                        continue;
+
+                    // Group directional/variant subfolders under the same OAR pack if they share the same weapon/combination
+                    foreach (var group in classifiedSubs.GroupBy(x => (x.Cls.CategoryId, x.Cls.CombinationLabel, x.Cls.IsSpecificWeapon)))
+                    {
+                        var items = group.ToList();
+                        var primary = items[0];
+                        var allPaths = items.Select(i => i.FilePath).ToList();
+                        bool allPatched = items.All(i => i.ExistingEff != 0);
+                        uint? existingEff = allPatched ? primary.ExistingEff : null;
+
+                        string relTarget = items.Count == 1
+                            ? Path.GetRelativePath(baseDir, primary.FilePath).Replace('\', '/')
+                            : $"{Path.GetRelativePath(baseDir, packFolder).Replace('\', '/')} ({items.Count} variantes)";
+
+                        string status = allPatched
                             ? $"Já patcheado (0x{existingEff:X})"
-                            : isSpecific ? "Arma específica (IsWorn)" : "Pronto";
+                            : primary.Cls.IsSpecificWeapon ? "Arma específica (IsWorn)" : "Pronto";
+
+                        string baseSuggestion = IsGenericFolderName(oarDisplayPackName)
+                            ? cleanBaseName
+                            : oarDisplayPackName;
 
                         _allCandidates.Add(new PatchCandidateItem
                         {
-                            Selected = !alreadyPatched && !isSpecific,
+                            Selected = !allPatched && !primary.Cls.IsSpecificWeapon,
                             ModName = modName,
                             ModRoot = modRoot,
                             BaseDir = baseDir,
                             Kind = "oar",
-                            TargetFilePath = chosen,
+                            TargetFilePath = primary.FilePath,
+                            AllTargetFilePaths = allPaths,
                             RelativeTarget = relTarget,
-                            CategoryId = categoryId,
-                            IsSpecificWeapon = isSpecific,
-                            AlreadyPatched = alreadyPatched,
-                            ExistingEffectId = alreadyPatched ? existingEff : null,
+                            CategoryId = primary.Cls.CategoryId,
+                            CombinationLabel = primary.Cls.CombinationLabel,
+                            IsSpecificWeapon = primary.Cls.IsSpecificWeapon,
+                            AlreadyPatched = allPatched,
+                            ExistingEffectId = existingEff,
                             StatusLabel = status,
-                            MenuName = $"{cleanBaseName} {shortClass}".Trim()
+                            MenuName = ModAnalyzer.SuggestMenuName(baseSuggestion, primary.Cls.CombinationLabel)
                         });
                     }
                 }
             }
         }
 
-        StatusText.Text = $"Encontrados {_allCandidates.Count} conjunto(s) em {modRoots.Count} pasta(s).";
+        StatusText.Text = $"Encontrados {_allCandidates.Count} conjunto(s) de combate em {modRoots.Count} pasta(s) ({skippedNonCombat} fora de combate ignorado(s)).";
         if (_allCandidates.Count > 0)
             CandidatesGrid.SelectedIndex = 0;
     }
@@ -269,13 +320,92 @@ public partial class MainWindow : Window
     private void CandidatesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (CandidatesGrid.SelectedItem is not PatchCandidateItem item)
+        {
+            EditMenuNameBox.Text = string.Empty;
+            PatchPreviewBox.Text = string.Empty;
+            FragmentPreviewBox.Text = string.Empty;
+            return;
+        }
+
+        EditMenuNameBox.Text = item.MenuName;
+        UpdatePreviewsForItem(item);
+    }
+
+    private void CandidatesGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+    {
+        if (e.Row.Item is PatchCandidateItem item && e.EditingElement is TextBox tb)
+        {
+            item.MenuName = tb.Text;
+            EditMenuNameBox.Text = item.MenuName;
+            UpdatePreviewsForItem(item);
+        }
+    }
+
+    private void EditMenuNameBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyMenuName_Click(sender, e);
+            e.Handled = true;
+        }
+    }
+
+    private void ApplyMenuName_Click(object sender, RoutedEventArgs e)
+    {
+        if (CandidatesGrid.SelectedItem is not PatchCandidateItem item)
             return;
 
+        string newName = EditMenuNameBox.Text.Trim();
+        if (string.IsNullOrEmpty(newName))
+            return;
+
+        item.MenuName = newName;
         UpdatePreviewsForItem(item);
+        StatusText.Text = $"Nome atualizado para '{newName}'.";
+    }
+
+    private void RemoveSelectedItems_Click(object sender, RoutedEventArgs e)
+    {
+        var toRemove = CandidatesGrid.SelectedItems.Cast<PatchCandidateItem>().ToList();
+        if (toRemove.Count == 0)
+            toRemove = _allCandidates.Where(c => c.Selected).ToList();
+
+        if (toRemove.Count == 0)
+        {
+            StatusText.Text = "Nenhum item selecionado na lista para remover.";
+            return;
+        }
+
+        foreach (var item in toRemove)
+            _allCandidates.Remove(item);
+
+        if (_allCandidates.Count > 0)
+            CandidatesGrid.SelectedIndex = 0;
+        else
+        {
+            EditMenuNameBox.Text = string.Empty;
+            PatchPreviewBox.Text = string.Empty;
+            FragmentPreviewBox.Text = string.Empty;
+        }
+
+        StatusText.Text = $"Removido(s) {toRemove.Count} item(ns) da lista ({_allCandidates.Count} restante(s)).";
+    }
+
+    private void ClearAllItems_Click(object sender, RoutedEventArgs e)
+    {
+        int count = _allCandidates.Count;
+        _allCandidates.Clear();
+        EditMenuNameBox.Text = string.Empty;
+        PatchPreviewBox.Text = string.Empty;
+        FragmentPreviewBox.Text = string.Empty;
+        StatusText.Text = count > 0 ? "Lista limpa." : "A lista já está vazia.";
     }
 
     private void UpdatePreviewsForItem(PatchCandidateItem item)
     {
+        if (string.IsNullOrEmpty(item.TargetFilePath) || !File.Exists(item.TargetFilePath))
+            return;
+
         var (raw, _) = ReadFileWithBom(item.TargetFilePath);
         uint previewEffect = item.AlreadyPatched && item.ExistingEffectId.HasValue
             ? item.ExistingEffectId.Value
@@ -285,7 +415,14 @@ public partial class MainWindow : Window
             ? TextPatcher.DarAddSelector(raw, _registry.PluginName, previewEffect)
             : TextPatcher.OarAddSelector(raw, _registry.PluginName, previewEffect);
 
-        PatchPreviewBox.Text = patched.Ok ? patched.Text : $"Recusado: {patched.Note}\n\n{raw}";
+        string headerNote = item.AllTargetFilePaths.Count > 1
+            ? $"; [Pack agrupado: {item.AllTargetFilePaths.Count} variantes/direcionais receberão este mesmo slot]
+"
+            : string.Empty;
+
+        PatchPreviewBox.Text = headerNote + (patched.Ok ? patched.Text : $"Recusado: {patched.Note}
+
+{raw}");
 
         int previewSlot = Math.Max(1, SlotPool.SlotFromEffect(previewEffect));
         uint spellId = SlotPool.SlotSpell(previewSlot);
@@ -293,11 +430,16 @@ public partial class MainWindow : Window
         int packNum = _registry.NextPackNumber;
 
         FragmentPreviewBox.Text =
-            $"; pack{packNum:D3}-{ModAnalyzer.Slug(item.MenuName)}.ini\n" +
-            $"[Category.{item.CategoryId}]\n" +
-            $"Label={catLabel}\n" +
-            $"Style0=Default (MCO)|0\n" +
-            $"Style{previewSlot}={packNum}. {item.MenuName}|0x{spellId:X}\n";
+            $"; pack{packNum:D3}-{ModAnalyzer.Slug(item.MenuName)}.ini
+" +
+            $"[Category.{item.CategoryId}]
+" +
+            $"Label={catLabel}
+" +
+            $"Style0=Default (MCO)|0
+" +
+            $"Style{previewSlot}={packNum}. {item.MenuName}|0x{spellId:X}
+";
     }
 
     private void ApplySelected_Click(object sender, RoutedEventArgs e)
@@ -327,34 +469,43 @@ public partial class MainWindow : Window
         {
             foreach (var item in selectedItems)
             {
-                var (raw, hasBom) = ReadFileWithBom(item.TargetFilePath);
-
                 int slot = item.AlreadyPatched && item.ExistingEffectId.HasValue
                     ? Math.Max(1, SlotPool.SlotFromEffect(item.ExistingEffectId.Value))
                     : StanceRegistry.AllocateNextFreeSlot(usedSlots);
 
                 uint effectId = SlotPool.SlotEffect(slot);
+                var targets = item.AllTargetFilePaths.Count > 0 ? item.AllTargetFilePaths : new[] { item.TargetFilePath };
+                var patchedRelPaths = new List<string>();
 
-                PatchResult res = item.Kind == "dar"
-                    ? TextPatcher.DarAddSelector(raw, _registry.PluginName, effectId)
-                    : TextPatcher.OarAddSelector(raw, _registry.PluginName, effectId);
-
-                if (!res.Ok)
+                foreach (string targetFile in targets)
                 {
-                    MessageBox.Show(this, $"Falha em {item.RelativeTarget}: {res.Note}", "Aviso",
-                        MessageBoxButton.OK, MessageBoxImage.Warning);
-                    continue;
+                    var (raw, hasBom) = ReadFileWithBom(targetFile);
+                    PatchResult res = item.Kind == "dar"
+                        ? TextPatcher.DarAddSelector(raw, _registry.PluginName, effectId)
+                        : TextPatcher.OarAddSelector(raw, _registry.PluginName, effectId);
+
+                    if (!res.Ok)
+                    {
+                        MessageBox.Show(this, $"Falha em {targetFile}: {res.Note}", "Aviso",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                        continue;
+                    }
+
+                    string relFile = Path.GetRelativePath(item.BaseDir, targetFile).Replace('\', '/');
+                    string destFile = Path.Combine(outRoot, relFile.Replace('/', Path.DirectorySeparatorChar));
+                    string? destDir = Path.GetDirectoryName(destFile);
+                    if (!string.IsNullOrEmpty(destDir))
+                        Directory.CreateDirectory(destDir);
+
+                    WriteFileWithBom(destFile, res.Text, hasBom);
+                    patchedRelPaths.Add(relFile);
                 }
 
-                string destFile = Path.Combine(outRoot, item.RelativeTarget.Replace('/', Path.DirectorySeparatorChar));
-                string? destDir = Path.GetDirectoryName(destFile);
-                if (!string.IsNullOrEmpty(destDir))
-                    Directory.CreateDirectory(destDir);
-
-                WriteFileWithBom(destFile, res.Text, hasBom);
+                if (patchedRelPaths.Count == 0)
+                    continue;
 
                 string menuStyleName = string.IsNullOrWhiteSpace(item.MenuName)
-                    ? $"{ModAnalyzer.CleanModName(item.ModName)} {ShortWeaponLabel(item.CategoryId)}"
+                    ? ModAnalyzer.SuggestMenuName(item.ModName, item.CombinationLabel)
                     : item.MenuName.Trim();
 
                 int catExistingCount = _registry.Styles.Count(s =>
@@ -366,7 +517,7 @@ public partial class MainWindow : Window
                     categoryId: item.CategoryId,
                     slot: slot,
                     plugin: _registry.PluginName,
-                    patchedRelativePaths: new[] { item.RelativeTarget },
+                    patchedRelativePaths: patchedRelPaths,
                     existingStylesInCategory: catExistingCount);
 
                 packNumber++;
@@ -376,14 +527,49 @@ public partial class MainWindow : Window
             RefreshRegistryState();
             StatusText.Text = $"Concluído: {appliedCount} conjunto(s) gravado(s) em '{outRoot}' (inclui SKSE/Plugins/AnimStance.d/*.ini).";
             MessageBox.Show(this,
-                $"Aplicados {appliedCount} conjunto(s) em:\n{outRoot}\n\nAtiva essa pasta no MO2 abaixo do pack e do AnimStance.",
+                $"Aplicados {appliedCount} conjunto(s) em:
+{outRoot}
+
+Ativa essa pasta no MO2 abaixo do pack e do AnimStance.",
                 "AnimStance Patcher", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Erro durante a aplicação:\n{ex.Message}", "Erro",
+            MessageBox.Show(this, $"Erro durante a aplicação:
+{ex.Message}", "Erro",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private static string ReadOarPackDisplayName(string packFolder, string fallbackFolderName)
+    {
+        string modCfg = Path.Combine(packFolder, "config.json");
+        if (File.Exists(modCfg))
+        {
+            try
+            {
+                var (raw, _) = ReadFileWithBom(modCfg);
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String)
+                {
+                    string? n = nameEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(n) && !IsGenericFolderName(n))
+                        return n.Trim();
+                }
+            }
+            catch { }
+        }
+        return fallbackFolderName;
+    }
+
+    private static bool IsGenericFolderName(string name)
+    {
+        string t = name.Trim();
+        return t.Length == 0 ||
+               t.All(char.IsDigit) ||
+               t.Equals("animations", StringComparison.OrdinalIgnoreCase) ||
+               t.Equals("default", StringComparison.OrdinalIgnoreCase) ||
+               t.Equals("main", StringComparison.OrdinalIgnoreCase);
     }
 
     private int PeekNextSlot()
@@ -400,10 +586,7 @@ public partial class MainWindow : Window
         {
             string? dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
-            {
-                string modRoot = AscendToModRoot(dir);
-                roots.Add(modRoot);
-            }
+                roots.Add(AscendToModRoot(dir));
             return roots;
         }
 
@@ -465,61 +648,6 @@ public partial class MainWindow : Window
         }
         return cur;
     }
-
-    private static int ExtractDarRightType(string condText)
-    {
-        foreach (Match m in RxDarRight.Matches(condText))
-        {
-            if (!m.Groups[1].Success && int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
-                return v;
-        }
-        return -1;
-    }
-
-    private static int ExtractOarRightType(string jsonText)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonText);
-            if (doc.RootElement.TryGetProperty("conditions", out var conds) && conds.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var c in conds.EnumerateArray())
-                {
-                    if (c.ValueKind != JsonValueKind.Object) continue;
-                    if (c.TryGetProperty("condition", out var ce) && ce.GetString() == "IsEquippedType" &&
-                        c.TryGetProperty("Type", out var tObj) && tObj.TryGetProperty("value", out var vEl))
-                    {
-                        bool isLeft = c.TryGetProperty("Left hand", out var lh) && lh.ValueKind == JsonValueKind.True;
-                        if (!isLeft && vEl.ValueKind == JsonValueKind.Number && vEl.TryGetInt32(out int val))
-                            return val;
-                    }
-                }
-            }
-        }
-        catch { }
-        return -1;
-    }
-
-    private static string MapDarTypeToCategory(int darType) =>
-        WeaponTables.DefaultDarMap.TryGetValue(darType, out var cat) ? cat : "OneHandSword";
-
-    private static string MapOarTypeToCategory(int oarType) =>
-        WeaponTables.DefaultOarMap.TryGetValue(oarType, out var cat) ? cat : "OneHandSword";
-
-    private static string ShortWeaponLabel(string categoryId) => categoryId switch
-    {
-        "Unarmed" => "Unarmed",
-        "OneHandSword" => "Sword 1H",
-        "Dagger" => "Dagger",
-        "OneHandAxe" => "Axe 1H",
-        "OneHandMace" => "Mace 1H",
-        "TwoHandSword" => "Greatsword 2H",
-        "TwoHandAxe" => "Axe/Hammer 2H",
-        "Bow" => "Bow",
-        "Staff" => "Staff",
-        "Crossbow" => "Crossbow",
-        _ => categoryId
-    };
 
     private static (string Text, bool HasBom) ReadFileWithBom(string path)
     {

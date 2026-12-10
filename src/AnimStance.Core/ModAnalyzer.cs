@@ -32,6 +32,9 @@ public static class WeaponTables
         ["Crossbow"] = "Crossbow"
     };
 
+    // OAR IsEquippedType values (LE & SE):
+    // 0=HandToHand, 1=Sword, 2=Dagger, 3=WarAxe, 4=Mace, 5=Greatsword, 6=Battleaxe, 7=Bow, 8=Staff, 9=Crossbow, 10=Warhammer
+    // Values >= 11 (spells, scrolls, shields, torches, etc.) are intentionally excluded from right-hand weapon classes.
     public static IReadOnlyDictionary<int, string> DefaultOarMap { get; } = new Dictionary<int, string>
     {
         [0] = "Unarmed",
@@ -47,6 +50,8 @@ public static class WeaponTables
         [10] = "TwoHandAxe"
     };
 
+    // DAR IsEquippedRightType values (LE & SE):
+    // 0=HandToHand, 1=Sword, 2=Dagger, 3=WarAxe, 4=Mace, 5=Greatsword, 6=Battleaxe/Warhammer, 7=Bow, 8=Staff, 9=Crossbow
     public static IReadOnlyDictionary<int, string> DefaultDarMap { get; } = new Dictionary<int, string>
     {
         [0] = "Unarmed",
@@ -57,7 +62,8 @@ public static class WeaponTables
         [5] = "TwoHandSword",
         [6] = "TwoHandAxe",
         [7] = "Bow",
-        [8] = "Staff"
+        [8] = "Staff",
+        [9] = "Crossbow"
     };
 
     public static int CategoryIndex(string cat)
@@ -67,9 +73,89 @@ public static class WeaponTables
         return int.MaxValue;
     }
 
-    /// <summary>
-    /// Loads editable weapon_enums.json if provided, otherwise returns the built-in contract tables.
-    /// </summary>
+    public static string ShortLabelForWeaponCode(int code, bool isOar, string? hintText = null)
+    {
+        if (code == 6 || code == 10)
+        {
+            if (isOar && code == 10) return "Warhammer 2H";
+            if (!string.IsNullOrWhiteSpace(hintText) &&
+                (hintText.Contains("warhammer", StringComparison.OrdinalIgnoreCase) ||
+                 hintText.Contains("hammer", StringComparison.OrdinalIgnoreCase) ||
+                 hintText.Contains("martelo", StringComparison.OrdinalIgnoreCase)))
+                return "Warhammer 2H";
+            return "Battleaxe 2H";
+        }
+
+        return code switch
+        {
+            0 => "Unarmed",
+            1 => "Sword 1H",
+            2 => "Dagger",
+            3 => "Axe 1H",
+            4 => "Mace 1H",
+            5 => "Greatsword 2H",
+            7 => "Bow",
+            8 => "Staff",
+            9 => "Crossbow",
+            _ => string.Empty
+        };
+    }
+
+    public static string ShortLabelForCategory(string categoryId, string? hintText = null)
+    {
+        if (string.Equals(categoryId, "TwoHandAxe", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(hintText) &&
+                (hintText.Contains("warhammer", StringComparison.OrdinalIgnoreCase) ||
+                 hintText.Contains("hammer", StringComparison.OrdinalIgnoreCase)))
+                return "Warhammer 2H";
+            return "Battleaxe 2H";
+        }
+
+        return categoryId switch
+        {
+            "Unarmed" => "Unarmed",
+            "OneHandSword" => "Sword 1H",
+            "Dagger" => "Dagger",
+            "OneHandAxe" => "Axe 1H",
+            "OneHandMace" => "Mace 1H",
+            "TwoHandSword" => "Greatsword 2H",
+            "Bow" => "Bow",
+            "Staff" => "Staff",
+            "Crossbow" => "Crossbow",
+            _ => categoryId
+        };
+    }
+
+    public static string BareWeaponWord(int code, bool isOar, string? hintText = null)
+    {
+        if (code == 6 || code == 10)
+        {
+            if (isOar && code == 10) return "Warhammer";
+            if (!string.IsNullOrWhiteSpace(hintText) &&
+                (hintText.Contains("warhammer", StringComparison.OrdinalIgnoreCase) ||
+                 hintText.Contains("hammer", StringComparison.OrdinalIgnoreCase)))
+                return "Warhammer";
+            return "Battleaxe";
+        }
+
+        return code switch
+        {
+            0 => "Unarmed",
+            1 => "Sword",
+            2 => "Dagger",
+            3 => "Axe",
+            4 => "Mace",
+            5 => "Greatsword",
+            7 => "Bow",
+            8 => "Staff",
+            9 => "Crossbow",
+            _ => string.Empty
+        };
+    }
+
+    public static bool IsOneHandMeleeCode(int code) => code is 1 or 2 or 3 or 4;
+
     public static (IReadOnlyDictionary<int, string> Oar, IReadOnlyDictionary<int, string> Dar) LoadOrDefault(string? jsonPath)
     {
         if (string.IsNullOrWhiteSpace(jsonPath) || !File.Exists(jsonPath))
@@ -105,6 +191,13 @@ public static class WeaponTables
         return dict;
     }
 }
+
+public sealed record CombatClassification(
+    bool IsCombatWeapon,
+    string CategoryId,
+    string CombinationLabel,
+    string RejectReason,
+    bool IsSpecificWeapon);
 
 public sealed class ReplacerPlan
 {
@@ -168,8 +261,32 @@ public static class ModAnalyzer
     private static readonly Regex RxNexus = new(@"[-_ ]\d{2,}([-_]\d+)+$", RegexOptions.Compiled);
     private static readonly Regex RxMco = new(@"^\s*MCO[\s_\-:]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxSlug = new(@"[^a-z0-9]+", RegexOptions.Compiled);
-    private static readonly Regex RxDarRight = new(@"(\bNOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxDarLeft = new(@"(\bNOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RxDarRight = new(@"(NOT\s+)?IsEquippedRightType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarLeft = new(@"(NOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarRightEmpty = new(@"IsEquippedRightType\s*\(\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxDarShield = new(@"(NOT\s+)?(?:IsEquippedLeftHasKeyword|IsEquippedHasKeyword)\s*\([^)]*ArmorShield[^)]*\)|(NOT\s+)?HasShield\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxIsWorn = new(@"IsWorn\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly string[] NonCombatConditions =
+    {
+        "IsRunning", "IsSprinting", "IsSneaking", "IsSwimming", "IsSitting",
+        "IsSleeping", "IsRiding", "IsInAir", "IsFalling", "IsJumping",
+        "IsTalking", "IsBleedingOut", "IsUnconscious"
+    };
+
+    private static readonly string[] NonCombatHkxPrefixes =
+    {
+        "mt_run", "mt_sprint", "mt_walk", "mt_jump", "mt_fall", "mt_sneak", "mt_swim",
+        "chair_", "bed_", "bench_", "throne_", "eat", "drink", "alchemy", "enchant",
+        "smithing", "grindstone", "workbench", "tanning", "woodchop", "mining", "idle_"
+    };
+
+    private static readonly string[] CombatHkxIndicators =
+    {
+        "attack", "powerattack", "bash", "block", "parry", "riposte", "dodge",
+        "mco_", "adxp_", "1hm_", "2hm_", "2hw_", "h2h_", "bow_", "crossbow_", "staff_", "dw_"
+    };
 
     public static string CleanModName(string raw)
     {
@@ -194,6 +311,353 @@ public static class ModAnalyzer
     {
         string r = RxSlug.Replace(s.ToLowerInvariant(), "-").Trim('-');
         return string.IsNullOrEmpty(r) ? "style" : r;
+    }
+
+    /// <summary>
+    /// Builds a clean style name without duplicating weapon/shield tokens already present in the OAR pack name or mod name.
+    /// </summary>
+    public static string SuggestMenuName(string baseName, string combinationLabel)
+    {
+        string cleanBase = CleanModName(baseName).Trim();
+        if (string.IsNullOrWhiteSpace(combinationLabel))
+            return cleanBase;
+
+        // If baseName already explicitly contains the weapon/combo keywords (e.g. "Afeera - Mace Shield"),
+        // avoid appending redundant "Mace + Shield".
+        var comboTokens = combinationLabel
+            .Split(new[] { ' ', '+', '/', '-' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length > 1 && !t.Equals("1H", StringComparison.OrdinalIgnoreCase) && !t.Equals("2H", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (comboTokens.Count > 0 && comboTokens.All(tok => cleanBase.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+            return cleanBase;
+
+        return $"{cleanBase} {combinationLabel}".Trim();
+    }
+
+    /// <summary>
+    /// Classifies a DAR _conditions.txt file, filtering out magic (>=10), empty right-hand movement/scenario animations,
+    /// and identifying right-hand primary weapon + the 3 specific 1H off-hand combinations.
+    /// </summary>
+    public static CombatClassification ClassifyDar(string condText, string hintName, IEnumerable<string>? hkxFileNames = null)
+    {
+        var bodyLines = condText.Split(new[] { "
+", "
+", "" }, StringSplitOptions.None)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith(';'))
+            .ToList();
+        string body = string.Join("
+", bodyLines);
+
+        bool isSpecific = RxIsWorn.IsMatch(body);
+
+        if (RxDarRightEmpty.IsMatch(body))
+            return new CombatClassification(false, string.Empty, string.Empty, "Mão direita vazia IsEquippedRightType() — movimento/fora de combate", isSpecific);
+
+        var rightTypes = new List<int>();
+        foreach (Match m in RxDarRight.Matches(body))
+        {
+            if (!m.Groups[1].Success && int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+                rightTypes.Add(v);
+        }
+
+        var leftTypes = new List<int>();
+        foreach (Match m in RxDarLeft.Matches(body))
+        {
+            if (!m.Groups[1].Success && int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+                leftTypes.Add(v);
+        }
+
+        bool hasLeftShield = false;
+        foreach (Match m in RxDarShield.Matches(body))
+        {
+            if (!m.Groups[1].Success && !m.Groups[2].Success)
+                hasLeftShield = true;
+        }
+
+        if (rightTypes.Any(v => v >= 10) && !rightTypes.Any(v => v >= 0 && v <= 9))
+            return new CombatClassification(false, string.Empty, string.Empty, "Animação de magia (>= 10) ignorada", isSpecific);
+
+        int? rightWeapon = rightTypes.FirstOrDefault(v => v >= 0 && v <= 9);
+        bool hasExplicitRight = rightTypes.Any(v => v >= 0 && v <= 9);
+
+        if (!hasExplicitRight)
+        {
+            // Try keyword / hint / hkx fallback before rejecting
+            var fallback = ClassifyByKeywordsOrFiles(body, hintName, hkxFileNames, isOar: false, isSpecific);
+            return fallback;
+        }
+
+        int rCode = rightWeapon!.Value;
+
+        // If right hand == 0 (Unarmed), verify it is actual unarmed combat and not run/idle/furniture
+        if (rCode == 0)
+        {
+            if (LooksLikeNonCombat(body, hkxFileNames))
+                return new CombatClassification(false, string.Empty, string.Empty, "Movimentação/idle/cenário desarmado (não é combate)", isSpecific);
+            return new CombatClassification(true, "Unarmed", "Unarmed", string.Empty, isSpecific);
+        }
+
+        if (LooksLikeNonCombat(body, hkxFileNames) && !HasCombatEvidence(body, hkxFileNames))
+            return new CombatClassification(false, string.Empty, string.Empty, "Condição de corrida/cenário fora de combate", isSpecific);
+
+        string categoryId = WeaponTables.DefaultDarMap[rCode];
+        string comboLabel = BuildCombinationLabel(rCode, leftTypes, hasLeftShield, isOar: false, hintName);
+        return new CombatClassification(true, categoryId, comboLabel, string.Empty, isSpecific);
+    }
+
+    /// <summary>
+    /// Classifies an OAR config.json / user.json file, applying the same combat/magic/movement filters,
+    /// right-hand primary weapon rule, Battleaxe vs Warhammer distinction, and 1H off-hand combinations.
+    /// </summary>
+    public static CombatClassification ClassifyOar(string jsonText, string hintName, IEnumerable<string>? hkxFileNames = null)
+    {
+        bool isSpecific = jsonText.Contains(""IsWorn"", StringComparison.OrdinalIgnoreCase);
+
+        var rightTypes = new List<int>();
+        var leftTypes = new List<int>();
+        bool hasLeftShield = false;
+        bool hasNonCombatCond = false;
+        bool hasCombatCond = false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonText);
+            if (doc.RootElement.TryGetProperty("conditions", out var conds))
+                InspectOarConditions(conds, rightTypes, leftTypes, ref hasLeftShield, ref hasNonCombatCond, ref hasCombatCond, negated: false);
+        }
+        catch (Exception ex)
+        {
+            return new CombatClassification(false, string.Empty, string.Empty, $"JSON inválido: {ex.Message}", isSpecific);
+        }
+
+        if (rightTypes.Any(v => v >= 11) && !rightTypes.Any(v => v >= 0 && v <= 10))
+            return new CombatClassification(false, string.Empty, string.Empty, "Animação de magia (>= 11) ignorada", isSpecific);
+
+        bool hasExplicitRight = rightTypes.Any(v => v >= 0 && v <= 10);
+        if (!hasExplicitRight)
+        {
+            if (hasNonCombatCond && !hasCombatCond)
+                return new CombatClassification(false, string.Empty, string.Empty, "Animação de locomoção/cenário (sem arma)", isSpecific);
+
+            return ClassifyByKeywordsOrFiles(jsonText, hintName, hkxFileNames, isOar: true, isSpecific);
+        }
+
+        int rCode = rightTypes.First(v => v >= 0 && v <= 10);
+
+        if (rCode == 0)
+        {
+            if (hasNonCombatCond || LooksLikeNonCombat(jsonText, hkxFileNames))
+                return new CombatClassification(false, string.Empty, string.Empty, "Movimentação/idle/cenário desarmado (não é combate)", isSpecific);
+            return new CombatClassification(true, "Unarmed", "Unarmed", string.Empty, isSpecific);
+        }
+
+        if (hasNonCombatCond && !hasCombatCond && !HasCombatEvidence(jsonText, hkxFileNames))
+            return new CombatClassification(false, string.Empty, string.Empty, "Condição de corrida/cenário fora de combate", isSpecific);
+
+        string categoryId = WeaponTables.DefaultOarMap[rCode];
+        string comboLabel = BuildCombinationLabel(rCode, leftTypes, hasLeftShield, isOar: true, hintName);
+        return new CombatClassification(true, categoryId, comboLabel, string.Empty, isSpecific);
+    }
+
+    private static string BuildCombinationLabel(int rightCode, List<int> leftTypes, bool hasLeftShield, bool isOar, string hintName)
+    {
+        string rightBase = WeaponTables.ShortLabelForWeaponCode(rightCode, isOar, hintName);
+        if (!WeaponTables.IsOneHandMeleeCode(rightCode))
+            return rightBase;
+
+        string rightWord = WeaponTables.BareWeaponWord(rightCode, isOar, hintName);
+
+        // Case 3: 1H Weapon + Shield (or rare 1H Weapon + Magic on left hand)
+        if (hasLeftShield)
+            return $"{rightWord} + Shield";
+
+        int? leftMagic = leftTypes.FirstOrDefault(v => v >= (isOar ? 11 : 10));
+        if (leftTypes.Any(v => v >= (isOar ? 11 : 10)))
+            return $"{rightWord} + Magic";
+
+        int? leftWeapon = leftTypes.FirstOrDefault(v => WeaponTables.IsOneHandMeleeCode(v));
+        if (leftTypes.Any(v => WeaponTables.IsOneHandMeleeCode(v)))
+        {
+            int lCode = leftWeapon!.Value;
+            // Case 1: Two equal 1H weapons (Dual Wield same class)
+            if (lCode == rightCode)
+                return $"Dual {rightWord}";
+
+            // Case 2: Two different 1H weapons (e.g., Sword + Dagger)
+            string leftWord = WeaponTables.BareWeaponWord(lCode, isOar, hintName);
+            return $"{rightWord} + {leftWord}";
+        }
+
+        // Standard 1H (right hand dictates weapon class; off-hand unrestricted)
+        return rightBase;
+    }
+
+    private static CombatClassification ClassifyByKeywordsOrFiles(
+        string rawText,
+        string hintName,
+        IEnumerable<string>? hkxFileNames,
+        bool isOar,
+        bool isSpecific)
+    {
+        if (LooksLikeNonCombat(rawText, hkxFileNames) && !HasCombatEvidence(rawText, hkxFileNames))
+            return new CombatClassification(false, string.Empty, string.Empty, "Animação fora de combate (corrida/idle/cenário)", isSpecific);
+
+        string combined = $"{rawText}
+{hintName}";
+
+        bool hasShield = combined.Contains("ArmorShield", StringComparison.OrdinalIgnoreCase) ||
+                         Regex.IsMatch(hintName, @"shield", RegexOptions.IgnoreCase);
+
+        if (ContainsAny(combined, "WeapTypeGreatsword", "2hm_", "greatsword"))
+            return new CombatClassification(true, "TwoHandSword", "Greatsword 2H", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeWarhammer", "warhammer"))
+            return new CombatClassification(true, "TwoHandAxe", "Warhammer 2H", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeBattleaxe", "battleaxe"))
+            return new CombatClassification(true, "TwoHandAxe", "Battleaxe 2H", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "2hw_"))
+        {
+            string lbl = WeaponTables.ShortLabelForCategory("TwoHandAxe", hintName);
+            return new CombatClassification(true, "TwoHandAxe", lbl, string.Empty, isSpecific);
+        }
+
+        if (ContainsAny(combined, "WeapTypeCrossbow", "crossbow"))
+            return new CombatClassification(true, "Crossbow", "Crossbow", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeBow", "bow_"))
+            return new CombatClassification(true, "Bow", "Bow", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeStaff", "staff_"))
+            return new CombatClassification(true, "Staff", "Staff", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeDagger", "dagger"))
+            return new CombatClassification(true, "Dagger", hasShield ? "Dagger + Shield" : "Dagger", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeWarAxe", "waraxe", "1h axe", "axe 1h"))
+            return new CombatClassification(true, "OneHandAxe", hasShield ? "Axe + Shield" : "Axe 1H", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeMace", "mace"))
+            return new CombatClassification(true, "OneHandMace", hasShield ? "Mace + Shield" : "Mace 1H", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "WeapTypeSword", "1hm_", "sword"))
+            return new CombatClassification(true, "OneHandSword", hasShield ? "Sword + Shield" : "Sword 1H", string.Empty, isSpecific);
+
+        if (ContainsAny(combined, "h2h_", "unarmed"))
+            return new CombatClassification(true, "Unarmed", "Unarmed", string.Empty, isSpecific);
+
+        return new CombatClassification(false, string.Empty, string.Empty, "Sem condição de arma de combate reconhecida", isSpecific);
+    }
+
+    private static bool ContainsAny(string text, params string[] tokens)
+    {
+        foreach (string t in tokens)
+            if (text.Contains(t, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static bool LooksLikeNonCombat(string condText, IEnumerable<string>? hkxFileNames)
+    {
+        foreach (string nc in NonCombatConditions)
+        {
+            if (Regex.IsMatch(condText, $@"{nc}", RegexOptions.IgnoreCase))
+                return true;
+        }
+
+        if (hkxFileNames != null)
+        {
+            var list = hkxFileNames.Select(Path.GetFileNameWithoutExtension).Where(n => !string.IsNullOrEmpty(n)).ToList();
+            if (list.Count > 0 && list.All(n => NonCombatHkxPrefixes.Any(p => n!.StartsWith(p, StringComparison.OrdinalIgnoreCase))))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasCombatEvidence(string condText, IEnumerable<string>? hkxFileNames)
+    {
+        if (condText.Contains("IsInCombat", StringComparison.OrdinalIgnoreCase) ||
+            condText.Contains("IsWeaponDrawn", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (hkxFileNames != null)
+        {
+            foreach (string f in hkxFileNames)
+            {
+                string name = Path.GetFileNameWithoutExtension(f);
+                if (CombatHkxIndicators.Any(ind => name.Contains(ind, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static void InspectOarConditions(
+        JsonElement conds,
+        List<int> right,
+        List<int> left,
+        ref bool hasLeftShield,
+        ref bool hasNonCombatCond,
+        ref bool hasCombatCond,
+        bool negated)
+    {
+        if (conds.ValueKind != JsonValueKind.Array) return;
+        foreach (var c in conds.EnumerateArray())
+        {
+            if (c.ValueKind != JsonValueKind.Object) continue;
+            bool neg = negated || (c.TryGetProperty("negated", out var negEl) && negEl.ValueKind == JsonValueKind.True);
+
+            if (c.TryGetProperty("condition", out var condEl) && condEl.ValueKind == JsonValueKind.String)
+            {
+                string condName = condEl.GetString() ?? string.Empty;
+
+                if (!neg && condName.Equals("IsEquippedType", StringComparison.OrdinalIgnoreCase)
+                    && c.TryGetProperty("Type", out var typeObj)
+                    && typeObj.ValueKind == JsonValueKind.Object
+                    && typeObj.TryGetProperty("value", out var valEl))
+                {
+                    int? v = null;
+                    if (valEl.ValueKind == JsonValueKind.Number)
+                    {
+                        if (valEl.TryGetInt32(out int iv)) v = iv;
+                        else if (valEl.TryGetDouble(out double dv)) v = (int)dv;
+                    }
+                    if (v.HasValue)
+                    {
+                        bool isLeft = c.TryGetProperty("Left hand", out var lhEl) && lhEl.ValueKind == JsonValueKind.True;
+                        if (isLeft) left.Add(v.Value);
+                        else right.Add(v.Value);
+                    }
+                }
+                else if (!neg && (condName.Equals("IsEquippedHasKeyword", StringComparison.OrdinalIgnoreCase) ||
+                                  condName.Equals("HasKeyword", StringComparison.OrdinalIgnoreCase)))
+                {
+                    string rawObj = c.GetRawText();
+                    if (rawObj.Contains("ArmorShield", StringComparison.OrdinalIgnoreCase))
+                        hasLeftShield = true;
+                }
+                else if (!neg && condName.Equals("HasShield", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasLeftShield = true;
+                }
+                else if (!neg && NonCombatConditions.Any(nc => condName.Equals(nc, StringComparison.OrdinalIgnoreCase)))
+                {
+                    hasNonCombatCond = true;
+                }
+                else if (!neg && (condName.Equals("IsInCombat", StringComparison.OrdinalIgnoreCase) ||
+                                  condName.Equals("IsWeaponDrawn", StringComparison.OrdinalIgnoreCase)))
+                {
+                    hasCombatCond = true;
+                }
+            }
+
+            if (c.TryGetProperty("Conditions", out var sub1) && sub1.ValueKind == JsonValueKind.Array)
+                InspectOarConditions(sub1, right, left, ref hasLeftShield, ref hasNonCombatCond, ref hasCombatCond, neg);
+            if (c.TryGetProperty("conditions", out var sub2) && sub2.ValueKind == JsonValueKind.Array)
+                InspectOarConditions(sub2, right, left, ref hasLeftShield, ref hasNonCombatCond, ref hasCombatCond, neg);
+        }
     }
 
     private static string? FindDir(string baseDir, params string[] parts)
@@ -345,7 +809,7 @@ public static class ModAnalyzer
                             if (!low.ContainsKey("config.json") && !low.ContainsKey("user.json"))
                                 continue;
 
-                            string relDir = Path.GetRelativePath(baseDir, curFolder).Replace('\\', '/');
+                            string relDir = Path.GetRelativePath(baseDir, curFolder).Replace('\', '/');
 
                             if (string.Equals(Path.GetFullPath(curFolder), rootFull, StringComparison.OrdinalIgnoreCase))
                             {
@@ -357,10 +821,7 @@ public static class ModAnalyzer
                                         if (doc.RootElement.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String)
                                             modLevelNames.Add(nameEl.GetString());
                                     }
-                                    catch
-                                    {
-                                        // Ignore unreadable mod-level metadata
-                                    }
+                                    catch { }
                                 }
                                 string cfgFile = low.TryGetValue("config.json", out var cfn) ? cfn : "config.json";
                                 ignored.Add(new IgnoredItem
@@ -408,12 +869,15 @@ public static class ModAnalyzer
                             continue;
 
                         string fullFile = Path.Combine(curFolder, condFile);
-                        string relPath = Path.GetRelativePath(baseDir, fullFile).Replace('\\', '/');
+                        string relPath = Path.GetRelativePath(baseDir, fullFile).Replace('\', '/');
                         string txt = ReadUtf8Sig(fullFile);
 
-                        var bodyLines = txt.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
+                        var bodyLines = txt.Split(new[] { "
+", "
+", "" }, StringSplitOptions.None)
                             .Where(l => !l.TrimStart().StartsWith(';'));
-                        string body = string.Join("\n", bodyLines);
+                        string body = string.Join("
+", bodyLines);
                         bool hasOr = TextPatcher.DarHasOr(body);
 
                         var right = new List<int>();
@@ -512,7 +976,9 @@ public static class ModAnalyzer
                 fragment = new FragmentPlan
                 {
                     File = $"pack{number:D3}-{Slug(displayName)}.ini",
-                    Text = string.Join("\n", fragLines) + "\n"
+                    Text = string.Join("
+", fragLines) + "
+"
                 };
             }
 
