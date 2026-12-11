@@ -266,7 +266,7 @@ public static class ModAnalyzer
     private static readonly Regex RxDarLeft = new(@"(\bNOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarRightEmpty = new(@"IsEquippedRightType\s*\(\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarShield = new(@"(\bNOT\s+)?(?:IsEquippedLeftHasKeyword|IsEquippedHasKeyword)\s*\([^)]*ArmorShield[^)]*\)|(\bNOT\s+)?HasShield\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxIsWorn = new(@"\b(?:IsWorn|IsEquippedRight|IsEquippedLeft)\s*\(\s*\"", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxIsWorn = new(@"\b(?:IsWorn|IsEquippedRight|IsEquippedLeft)\s*\(\s*""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly string[] NonCombatConditions =
     {
