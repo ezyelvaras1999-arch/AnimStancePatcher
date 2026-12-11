@@ -22,6 +22,7 @@ public sealed class RegistrySnapshot
     public string PluginName { get; init; } = "AnimStanceLE.esp";
     public IReadOnlyList<RegisteredStyle> Styles { get; init; } = Array.Empty<RegisteredStyle>();
     public IReadOnlySet<int> UsedSlots { get; init; } = new HashSet<int>();
+    public IReadOnlySet<string> PatchedPaths { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public int NextPackNumber { get; init; } = 1;
     public int FreeSlotCount => Math.Max(0, SlotPool.DefaultSlotCount - UsedSlots.Count);
 }
@@ -34,13 +35,20 @@ public static class StanceRegistry
 {
     private static readonly Regex RxStyle = new(@"^Style(\d+)\s*=\s*(.+?)\|\s*(0x[0-9a-fA-F]+|\d+)\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxPackComment = new(@"^;\s*pack:\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxPatchedComment = new(@"^;\s*patched:\s*(.+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxPackFile = new(@"^pack(\d+)-", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static string NormalizeRelativePath(string relPath)
+    {
+        return relPath.Trim().Replace('\\', '/').TrimStart('/');
+    }
 
     public static RegistrySnapshot Scan(params string?[] dataOrModRoots)
     {
         string plugin = "AnimStanceLE.esp";
         var styles = new List<RegisteredStyle>();
         var usedSlots = new HashSet<int>();
+        var patchedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int maxPackNumber = 0;
 
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -62,7 +70,7 @@ public static class StanceRegistry
             string mainIni = Path.Combine(pluginsDir, "AnimStance.ini");
             if (File.Exists(mainIni) && seenFiles.Add(mainIni))
             {
-                ParseIniFile(mainIni, isFragment: false, ref plugin, styles, usedSlots, ref maxPackNumber);
+                ParseIniFile(mainIni, isFragment: false, ref plugin, styles, usedSlots, patchedPaths, ref maxPackNumber);
             }
 
             string fragDir = Path.Combine(pluginsDir, "AnimStance.d");
@@ -72,7 +80,7 @@ public static class StanceRegistry
                 {
                     if (seenFiles.Add(iniFile))
                     {
-                        ParseIniFile(iniFile, isFragment: true, ref plugin, styles, usedSlots, ref maxPackNumber);
+                        ParseIniFile(iniFile, isFragment: true, ref plugin, styles, usedSlots, patchedPaths, ref maxPackNumber);
                     }
                 }
             }
@@ -83,6 +91,7 @@ public static class StanceRegistry
             PluginName = plugin,
             Styles = styles,
             UsedSlots = usedSlots,
+            PatchedPaths = patchedPaths,
             NextPackNumber = maxPackNumber + 1
         };
     }
@@ -93,6 +102,7 @@ public static class StanceRegistry
         ref string plugin,
         List<RegisteredStyle> styles,
         HashSet<int> usedSlots,
+        HashSet<string> patchedPaths,
         ref int maxPackNumber)
     {
         string fileName = Path.GetFileName(filePath);
@@ -119,6 +129,13 @@ public static class StanceRegistry
                 {
                     packNum = cPack;
                     if (cPack > maxPackNumber) maxPackNumber = cPack;
+                }
+                var mpath = RxPatchedComment.Match(line);
+                if (mpath.Success)
+                {
+                    string norm = NormalizeRelativePath(mpath.Groups[1].Value);
+                    if (!string.IsNullOrEmpty(norm))
+                        patchedPaths.Add(norm);
                 }
                 continue;
             }

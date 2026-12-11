@@ -520,13 +520,38 @@ public static class TextPatcher
         return new PatchResult(true, changed, cur.ToString(), string.Empty);
     }
 
+    private static string StripTrailingDarBooleanOp(string text)
+    {
+        int i = text.Length;
+        while (i > 0 && IsWs(text[i - 1])) i--;
+        if (i >= 3 && string.Equals(text.Substring(i - 3, 3), "AND", StringComparison.OrdinalIgnoreCase) &&
+            (i == 3 || IsWs(text[i - 4])))
+        {
+            int cut = i - 3;
+            while (cut > 0 && (text[cut - 1] == ' ' || text[cut - 1] == '\t')) cut--;
+            return text[..cut] + text[i..];
+        }
+        if (i >= 2 && string.Equals(text.Substring(i - 2, 2), "OR", StringComparison.OrdinalIgnoreCase) &&
+            (i == 2 || IsWs(text[i - 3])))
+        {
+            int cut = i - 2;
+            while (cut > 0 && (text[cut - 1] == ' ' || text[cut - 1] == '\t')) cut--;
+            return text[..cut] + text[i..];
+        }
+        return text;
+    }
+
     public static PatchResult DarAddSelector(string text, string plugin, uint effectLocal, bool allowOr = false)
     {
         if (!PluginIsSafe(plugin)) return PatchResult.Refused(text, "unsafe plugin name");
-        if (DarFind(text, plugin, out var h) && h.Value == effectLocal)
-            return new PatchResult(true, false, text, string.Empty);
+        string cleanedInput = StripTrailingDarBooleanOp(text);
+        if (DarFind(cleanedInput, plugin, out var h) && h.Value == effectLocal)
+        {
+            bool fixedTrailing = !string.Equals(cleanedInput, text, StringComparison.Ordinal);
+            return new PatchResult(true, fixedTrailing, cleanedInput, fixedTrailing ? "removed trailing AND/OR" : string.Empty);
+        }
 
-        string baseText = text;
+        string baseText = cleanedInput;
         bool replaced = false;
         if (DarFind(text, plugin, out _))
         {

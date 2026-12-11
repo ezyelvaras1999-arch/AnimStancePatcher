@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using AnimStance.Core;
 using Microsoft.Win32;
 
@@ -19,6 +20,7 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
 {
     private bool _selected;
     private string _menuName = string.Empty;
+    private string _statusLabel = "Ready";
 
     public bool Selected
     {
@@ -38,7 +40,15 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
     public bool IsSpecificWeapon { get; init; }
     public bool AlreadyPatched { get; init; }
     public uint? ExistingEffectId { get; init; }
-    public string StatusLabel { get; init; } = "Pronto";
+    public bool NeedsAttention { get; init; }
+    public string AttentionReason { get; init; } = string.Empty;
+    public string StatusKey { get; init; } = "ready";
+
+    public string StatusLabel
+    {
+        get => _statusLabel;
+        set { if (_statusLabel != value) { _statusLabel = value; OnPropertyChanged(); } }
+    }
 
     public string MenuName
     {
@@ -53,8 +63,12 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
 
 public partial class MainWindow : Window
 {
+    private static readonly Brush WhiteBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+    private static readonly Brush RedAlertBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x5C, 0x5C));
+
     private readonly ObservableCollection<PatchCandidateItem> _allCandidates = new();
     private RegistrySnapshot _registry = new();
+    private string _lang = "en";
 
     public MainWindow()
     {
@@ -64,7 +78,250 @@ public partial class MainWindow : Window
         string exeDir = AppDomain.CurrentDomain.BaseDirectory;
         OutputDirBox.Text = Path.Combine(exeDir, "AnimStance Patches");
         BaseModDirBox.Text = exeDir;
+        ApplyLanguage("en");
         RefreshRegistryState();
+    }
+
+    private string T(string key, params object[] args)
+    {
+        string raw = (_lang, key) switch
+        {
+            // English (Default)
+            ("en", "Subtitle") => "Drag a mod folder, an OAR/DAR pack, or MO2's 'mods' folder here.",
+            ("en", "Language") => "Language:",
+            ("en", "SlotsSummary") => "Free slots: {0} / {1} | Next pack: #{2}",
+            ("en", "SourceLabel") => "Mods Folder / Target Mod:",
+            ("en", "BrowseFolder") => "Folder...",
+            ("en", "BrowseFile") => "File...",
+            ("en", "OutputLabel") => "Patch Output (MO2):",
+            ("en", "BrowseOutput") => "Choose Output...",
+            ("en", "BaseModLabel") => "Main Mod / ESP:",
+            ("en", "RefreshSlots") => "Refresh Slots",
+            ("en", "DetectedHeader") => "Detected Combat Packs / Sets",
+            ("en", "IncludeSpecific") => "Include specific weapons (IsWorn)",
+            ("en", "ColApply") => "Apply",
+            ("en", "ColMod") => "Mod / Pack",
+            ("en", "ColTarget") => "Target (OAR / DAR)",
+            ("en", "ColCombo") => "Detected Combo",
+            ("en", "ColCategory") => "Category",
+            ("en", "ColMenuName") => "Menu Name (Editable)",
+            ("en", "ColStatus") => "Status",
+            ("en", "EditName") => "Edit Name:",
+            ("en", "ApplyName") => "Apply Name",
+            ("en", "RemoveSelected") => "Remove Selected",
+            ("en", "ClearList") => "Clear List",
+            ("en", "PackPreview") => "Pack Preview (config.json / _conditions.txt)",
+            ("en", "FragmentPreview") => "Generated KHA-OS Fragment (AnimStance.d/*.ini)",
+            ("en", "ScanBtn") => "Scan Folder",
+            ("en", "ApplyBtn") => "Apply Selected + Generate .INI",
+            ("en", "Ready") => "Ready.",
+            ("en", "SlotsRefreshed") => "Slots refreshed: {0} free of {1}.",
+            ("en", "InvalidPath") => "Invalid or missing path.",
+            ("en", "ScanSummary") => "Found {0} combat set(s) in {1} folder(s) ({2} non-combat, {3} already registered skipped).",
+            ("en", "ScanSummaryWarn") => "Found {0} combat set(s) ({1} needing attention/manual review; {2} non-combat, {3} already registered skipped).",
+            ("en", "NameUpdated") => "Name updated to '{0}'.",
+            ("en", "NoneToRemove") => "No item selected in the list to remove.",
+            ("en", "RemovedItems") => "Removed {0} item(s) from the list ({1} remaining).",
+            ("en", "ListCleared") => "List cleared.",
+            ("en", "ListAlreadyEmpty") => "The list is already empty.",
+            ("en", "NoneSelectedApply") => "No item selected to apply.",
+            ("en", "MissingOutputDir") => "Please specify an output folder (e.g. AnimStance Patches).",
+            ("en", "ApplyFailedFile") => "Failed on {0}: {1}",
+            ("en", "WarningTitle") => "Attention",
+            ("en", "ErrorTitle") => "Error",
+            ("en", "ApplyDoneStatus") => "Done: {0} set(s) written to '{1}' (includes SKSE/Plugins/AnimStance.d/*.ini).",
+            ("en", "ApplyDoneMsg") => "Applied {0} set(s) in:\n{1}\n\nEnable this folder in MO2 below the animation packs and AnimStance.",
+            ("en", "ApplyErrorMsg") => "Error while applying:\n{0}",
+            ("en", "StatusReady") => "Ready",
+            ("en", "StatusPatched") => "Already patched (0x{0:X})",
+            ("en", "StatusSpecific") => "Attention: Specific weapon (IsWorn)",
+            ("en", "StatusAttention") => "Attention: {0}",
+            ("en", "RefusedPrefix") => "REFUSED / MANUAL EDIT REQUIRED: {0}",
+            ("en", "GroupedNote") => "; [Grouped pack: {0} variants/directional folders will share this slot]\n",
+            ("en", "AttentionHeader") => "; [ATTENTION: {0}]\n",
+            ("en", "DlgSelectFolder") => "Select mod folder or MO2 'mods' folder",
+            ("en", "DlgSelectFile") => "Select config.json, user.json or _conditions.txt",
+            ("en", "DlgSelectOutput") => "Select output folder (e.g. AnimStance Patches or Data)",
+
+            // Portuguese (BR)
+            ("pt-BR", "Subtitle") => "Arraste uma pasta de mod, um pack OAR/DAR ou a pasta 'mods' do MO2 para cá.",
+            ("pt-BR", "Language") => "Idioma:",
+            ("pt-BR", "SlotsSummary") => "Slots livres: {0} / {1} | Próx. pack: #{2}",
+            ("pt-BR", "SourceLabel") => "Pasta Mods / Mod Alvo:",
+            ("pt-BR", "BrowseFolder") => "Pasta...",
+            ("pt-BR", "BrowseFile") => "Arquivo...",
+            ("pt-BR", "OutputLabel") => "Saída Patch (MO2):",
+            ("pt-BR", "BrowseOutput") => "Escolher Saída...",
+            ("pt-BR", "BaseModLabel") => "Mod Principal / ESP:",
+            ("pt-BR", "RefreshSlots") => "Atualizar Slots",
+            ("pt-BR", "DetectedHeader") => "Packs / Conjuntos de Combate Detectados",
+            ("pt-BR", "IncludeSpecific") => "Incluir armas específicas (IsWorn)",
+            ("pt-BR", "ColApply") => "Aplicar",
+            ("pt-BR", "ColMod") => "Mod / Pack",
+            ("pt-BR", "ColTarget") => "Alvo (OAR / DAR)",
+            ("pt-BR", "ColCombo") => "Combinação Detectada",
+            ("pt-BR", "ColCategory") => "Categoria",
+            ("pt-BR", "ColMenuName") => "Nome no Menu (Editável)",
+            ("pt-BR", "ColStatus") => "Estado",
+            ("pt-BR", "EditName") => "Editar Nome:",
+            ("pt-BR", "ApplyName") => "Aplicar Nome",
+            ("pt-BR", "RemoveSelected") => "Remover Selecionado(s)",
+            ("pt-BR", "ClearList") => "Limpar Lista",
+            ("pt-BR", "PackPreview") => "Pré-visualização do Pack (config.json / _conditions.txt)",
+            ("pt-BR", "FragmentPreview") => "Fragmento Gerado para Menu KHA-OS (AnimStance.d/*.ini)",
+            ("pt-BR", "ScanBtn") => "Analisar Pasta",
+            ("pt-BR", "ApplyBtn") => "Aplicar Selecionados + Gerar .INI",
+            ("pt-BR", "Ready") => "Pronto.",
+            ("pt-BR", "SlotsRefreshed") => "Slots atualizados: {0} livres de {1}.",
+            ("pt-BR", "InvalidPath") => "Caminho inválido ou inexistente.",
+            ("pt-BR", "ScanSummary") => "Encontrados {0} conjunto(s) de combate em {1} pasta(s) ({2} fora de combate, {3} já registrados ignorados).",
+            ("pt-BR", "ScanSummaryWarn") => "Encontrados {0} conjunto(s) ({1} exigindo atenção/revisão manual; {2} fora de combate, {3} já registrados ignorados).",
+            ("pt-BR", "NameUpdated") => "Nome atualizado para '{0}'.",
+            ("pt-BR", "NoneToRemove") => "Nenhum item selecionado na lista para remover.",
+            ("pt-BR", "RemovedItems") => "Removido(s) {0} item(ns) da lista ({1} restante(s)).",
+            ("pt-BR", "ListCleared") => "Lista limpa.",
+            ("pt-BR", "ListAlreadyEmpty") => "A lista já está vazia.",
+            ("pt-BR", "NoneSelectedApply") => "Nenhum item selecionado para aplicar.",
+            ("pt-BR", "MissingOutputDir") => "Indique uma pasta de saída (ex.: AnimStance Patches).",
+            ("pt-BR", "ApplyFailedFile") => "Falha em {0}: {1}",
+            ("pt-BR", "WarningTitle") => "Atenção",
+            ("pt-BR", "ErrorTitle") => "Erro",
+            ("pt-BR", "ApplyDoneStatus") => "Concluído: {0} conjunto(s) gravado(s) em '{1}' (inclui SKSE/Plugins/AnimStance.d/*.ini).",
+            ("pt-BR", "ApplyDoneMsg") => "Aplicados {0} conjunto(s) em:\n{1}\n\nAtive essa pasta no MO2 abaixo dos packs e do AnimStance.",
+            ("pt-BR", "ApplyErrorMsg") => "Erro durante a aplicação:\n{0}",
+            ("pt-BR", "StatusReady") => "Pronto",
+            ("pt-BR", "StatusPatched") => "Já patcheado (0x{0:X})",
+            ("pt-BR", "StatusSpecific") => "Atenção: Arma específica (IsWorn)",
+            ("pt-BR", "StatusAttention") => "Atenção: {0}",
+            ("pt-BR", "RefusedPrefix") => "RECUSADO / EDIÇÃO MANUAL NECESSÁRIA: {0}",
+            ("pt-BR", "GroupedNote") => "; [Pack agrupado: {0} variantes/direcionais receberão este mesmo slot]\n",
+            ("pt-BR", "AttentionHeader") => "; [ATENÇÃO: {0}]\n",
+            ("pt-BR", "DlgSelectFolder") => "Selecionar pasta do mod ou pasta 'mods' do MO2",
+            ("pt-BR", "DlgSelectFile") => "Selecionar config.json, user.json ou _conditions.txt",
+            ("pt-BR", "DlgSelectOutput") => "Selecionar pasta de saída (ex.: AnimStance Patches ou Data)",
+
+            // Spanish
+            ("es", "Subtitle") => "Arrastra una carpeta de mod, un pack OAR/DAR o la carpeta 'mods' de MO2 aquí.",
+            ("es", "Language") => "Idioma:",
+            ("es", "SlotsSummary") => "Ranuras libres: {0} / {1} | Próx. pack: #{2}",
+            ("es", "SourceLabel") => "Carpeta Mods / Mod Objetivo:",
+            ("es", "BrowseFolder") => "Carpeta...",
+            ("es", "BrowseFile") => "Archivo...",
+            ("es", "OutputLabel") => "Salida Patch (MO2):",
+            ("es", "BrowseOutput") => "Elegir Salida...",
+            ("es", "BaseModLabel") => "Mod Principal / ESP:",
+            ("es", "RefreshSlots") => "Actualizar Ranuras",
+            ("es", "DetectedHeader") => "Packs / Conjuntos de Combate Detectados",
+            ("es", "IncludeSpecific") => "Incluir armas específicas (IsWorn)",
+            ("es", "ColApply") => "Aplicar",
+            ("es", "ColMod") => "Mod / Pack",
+            ("es", "ColTarget") => "Objetivo (OAR / DAR)",
+            ("es", "ColCombo") => "Combinación Detectada",
+            ("es", "ColCategory") => "Categoría",
+            ("es", "ColMenuName") => "Nombre en Menú (Editable)",
+            ("es", "ColStatus") => "Estado",
+            ("es", "EditName") => "Editar Nombre:",
+            ("es", "ApplyName") => "Aplicar Nombre",
+            ("es", "RemoveSelected") => "Eliminar Seleccionados",
+            ("es", "ClearList") => "Limpiar Lista",
+            ("es", "PackPreview") => "Vista Previa del Pack (config.json / _conditions.txt)",
+            ("es", "FragmentPreview") => "Fragmento Generado para Menú KHA-OS (AnimStance.d/*.ini)",
+            ("es", "ScanBtn") => "Analizar Carpeta",
+            ("es", "ApplyBtn") => "Aplicar Seleccionados + Generar .INI",
+            ("es", "Ready") => "Listo.",
+            ("es", "SlotsRefreshed") => "Ranuras actualizadas: {0} libres de {1}.",
+            ("es", "InvalidPath") => "Ruta inválida o inexistente.",
+            ("es", "ScanSummary") => "Se encontraron {0} conjunto(s) de combate en {1} carpeta(s) ({2} fuera de combate, {3} ya registrados omitidos).",
+            ("es", "ScanSummaryWarn") => "Se encontraron {0} conjunto(s) ({1} requieren atención/revisión manual; {2} fuera de combate, {3} ya registrados omitidos).",
+            ("es", "NameUpdated") => "Nombre actualizado a '{0}'.",
+            ("es", "NoneToRemove") => "Ningún elemento seleccionado en la lista para eliminar.",
+            ("es", "RemovedItems") => "Se eliminaron {0} elemento(s) de la lista ({1} restante(s)).",
+            ("es", "ListCleared") => "Lista limpiada.",
+            ("es", "ListAlreadyEmpty") => "La lista ya está vacía.",
+            ("es", "NoneSelectedApply") => "Ningún elemento seleccionado para aplicar.",
+            ("es", "MissingOutputDir") => "Indica una carpeta de salida (ej. AnimStance Patches).",
+            ("es", "ApplyFailedFile") => "Error en {0}: {1}",
+            ("es", "WarningTitle") => "Atención",
+            ("es", "ErrorTitle") => "Error",
+            ("es", "ApplyDoneStatus") => "Completado: {0} conjunto(s) guardado(s) en '{1}' (incluye SKSE/Plugins/AnimStance.d/*.ini).",
+            ("es", "ApplyDoneMsg") => "Se aplicaron {0} conjunto(s) en:\n{1}\n\nActiva esta carpeta en MO2 debajo de los packs y de AnimStance.",
+            ("es", "ApplyErrorMsg") => "Error al aplicar:\n{0}",
+            ("es", "StatusReady") => "Listo",
+            ("es", "StatusPatched") => "Ya parcheado (0x{0:X})",
+            ("es", "StatusSpecific") => "Atención: Arma específica (IsWorn)",
+            ("es", "StatusAttention") => "Atención: {0}",
+            ("es", "RefusedPrefix") => "RECHAZADO / EDICIÓN MANUAL NECESARIA: {0}",
+            ("es", "GroupedNote") => "; [Pack agrupado: {0} variantes/direccionales compartirán esta ranura]\n",
+            ("es", "AttentionHeader") => "; [ATENCIÓN: {0}]\n",
+            ("es", "DlgSelectFolder") => "Seleccionar carpeta del mod o carpeta 'mods' de MO2",
+            ("es", "DlgSelectFile") => "Seleccionar config.json, user.json o _conditions.txt",
+            ("es", "DlgSelectOutput") => "Seleccionar carpeta de salida (ej. AnimStance Patches o Data)",
+
+            _ => key
+        };
+
+        return args.Length > 0 ? string.Format(raw, args) : raw;
+    }
+
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (LanguageCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string code)
+            ApplyLanguage(code);
+    }
+
+    private void ApplyLanguage(string langCode)
+    {
+        _lang = langCode;
+        SubtitleText.Text = T("Subtitle");
+        LanguageLabel.Text = T("Language");
+        SourceLabel.Text = T("SourceLabel");
+        BrowseFolderBtn.Content = T("BrowseFolder");
+        BrowseFileBtn.Content = T("BrowseFile");
+        OutputLabel.Text = T("OutputLabel");
+        BrowseOutputBtn.Content = T("BrowseOutput");
+        BaseModLabel.Text = T("BaseModLabel");
+        RefreshSlotsBtn.Content = T("RefreshSlots");
+        DetectedHeaderText.Text = T("DetectedHeader");
+        IncludeSpecificWeaponsCheckBox.Content = T("IncludeSpecific");
+        ColApply.Header = T("ColApply");
+        ColMod.Header = T("ColMod");
+        ColTarget.Header = T("ColTarget");
+        ColCombo.Header = T("ColCombo");
+        ColCategory.Header = T("ColCategory");
+        ColMenuName.Header = T("ColMenuName");
+        ColStatus.Header = T("ColStatus");
+        EditNameLabel.Text = T("EditName");
+        ApplyNameBtn.Content = T("ApplyName");
+        RemoveSelectedBtn.Content = T("RemoveSelected");
+        ClearListBtn.Content = T("ClearList");
+        PackPreviewHeader.Text = T("PackPreview");
+        FragmentPreviewHeader.Text = T("FragmentPreview");
+        ScanBtn.Content = T("ScanBtn");
+        ApplyBtn.Content = T("ApplyBtn");
+
+        SlotsSummaryText.Text = T("SlotsSummary", _registry.FreeSlotCount, SlotPool.DefaultSlotCount, _registry.NextPackNumber);
+
+        foreach (var item in _allCandidates)
+        {
+            item.StatusLabel = item.StatusKey switch
+            {
+                "patched" => T("StatusPatched", item.ExistingEffectId ?? 0),
+                "specific" => T("StatusSpecific"),
+                "attention" => T("StatusAttention", item.AttentionReason),
+                _ => T("StatusReady")
+            };
+        }
+
+        if (_allCandidates.Count == 0)
+            SetStatus(T("Ready"), false);
+        else if (CandidatesGrid.SelectedItem is PatchCandidateItem sel)
+            UpdatePreviewsForItem(sel);
+    }
+
+    private void SetStatus(string text, bool isAlert)
+    {
+        StatusText.Text = text;
+        StatusText.Foreground = isAlert ? RedAlertBrush : WhiteBrush;
     }
 
     private void Window_DragOver(object sender, DragEventArgs e)
@@ -85,7 +342,7 @@ public partial class MainWindow : Window
 
     private void BrowseSourceFolder_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "Selecionar pasta do mod ou pasta 'mods' do MO2" };
+        var dlg = new OpenFolderDialog { Title = T("DlgSelectFolder") };
         if (dlg.ShowDialog() == true)
         {
             SourcePathBox.Text = dlg.FolderName;
@@ -97,8 +354,8 @@ public partial class MainWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Selecionar config.json, user.json ou _conditions.txt",
-            Filter = "Packs OAR / DAR (*.json;*.txt)|*.json;*.txt|Todos (*.*)|*.*"
+            Title = T("DlgSelectFile"),
+            Filter = "Packs OAR / DAR (*.json;*.txt)|*.json;*.txt|All (*.*)|*.*"
         };
         if (dlg.ShowDialog() == true)
         {
@@ -109,7 +366,7 @@ public partial class MainWindow : Window
 
     private void BrowseOutputFolder_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "Selecionar pasta de saída (ex.: AnimStance Patches ou Data)" };
+        var dlg = new OpenFolderDialog { Title = T("DlgSelectOutput") };
         if (dlg.ShowDialog() == true)
         {
             OutputDirBox.Text = dlg.FolderName;
@@ -120,7 +377,7 @@ public partial class MainWindow : Window
     private void RefreshRegistry_Click(object sender, RoutedEventArgs e)
     {
         RefreshRegistryState();
-        StatusText.Text = $"Slots atualizados: {_registry.FreeSlotCount} livres de {SlotPool.DefaultSlotCount}.";
+        SetStatus(T("SlotsRefreshed", _registry.FreeSlotCount, SlotPool.DefaultSlotCount), _registry.FreeSlotCount == 0);
     }
 
     private void FilterOption_Changed(object sender, RoutedEventArgs e)
@@ -132,7 +389,8 @@ public partial class MainWindow : Window
     private void RefreshRegistryState()
     {
         _registry = StanceRegistry.Scan(BaseModDirBox.Text.Trim(), OutputDirBox.Text.Trim());
-        SlotsSummaryText.Text = $"Slots livres: {_registry.FreeSlotCount} / {SlotPool.DefaultSlotCount} | Próx. pack: #{_registry.NextPackNumber}";
+        SlotsSummaryText.Text = T("SlotsSummary", _registry.FreeSlotCount, SlotPool.DefaultSlotCount, _registry.NextPackNumber);
+        SlotsSummaryText.Foreground = _registry.FreeSlotCount == 0 ? RedAlertBrush : new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
     }
 
     private void Scan_Click(object sender, RoutedEventArgs e)
@@ -150,13 +408,15 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(targetPath) || (!Directory.Exists(targetPath) && !File.Exists(targetPath)))
         {
-            StatusText.Text = "Caminho inválido ou inexistente.";
+            SetStatus(T("InvalidPath"), true);
             return;
         }
 
         bool includeSpecificWeapons = IncludeSpecificWeaponsCheckBox.IsChecked == true;
-        var modRoots = DiscoverModRoots(targetPath);
+        var modRoots = DiscoverModRoots(targetPath, BaseModDirBox.Text.Trim(), OutputDirBox.Text.Trim(), _registry.PluginName);
         int skippedNonCombat = 0;
+        int skippedAlreadyRegistered = 0;
+        int attentionCount = 0;
 
         foreach (string modRoot in modRoots)
         {
@@ -166,11 +426,11 @@ public partial class MainWindow : Window
             string? animsDir = FindSubDirCaseInsensitive(baseDir, "meshes", "actors", "character", "animations");
             if (animsDir == null) continue;
 
-            // 1) DAR _CustomConditions subfolders (agrupa variantes direcionais/keytrace da mesma arma/combinação)
+            // 1) DAR _CustomConditions subfolders (grouped by weapon/combination)
             string? darCustom = FindSubDirCaseInsensitive(animsDir, "DynamicAnimationReplacer", "_CustomConditions");
             if (darCustom != null)
             {
-                var classifiedDarSubs = new List<(string FilePath, string SubFolderName, CombatClassification Cls, uint ExistingEff)>();
+                var classifiedDarSubs = new List<(string FilePath, string SubFolderName, CombatClassification Cls, uint ExistingEff, string Raw)>();
                 foreach (string condFile in Directory.GetFiles(darCustom, "_conditions.txt", SearchOption.AllDirectories)
                              .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
@@ -192,28 +452,70 @@ public partial class MainWindow : Window
                         continue;
 
                     uint existingEff = TextPatcher.DarFindSelector(raw, _registry.PluginName);
-                    classifiedDarSubs.Add((condFile, subFolderName, cls, existingEff));
+                    classifiedDarSubs.Add((condFile, subFolderName, cls, existingEff, raw));
                 }
 
                 foreach (var group in classifiedDarSubs.GroupBy(x => (x.Cls.CategoryId, x.Cls.CombinationLabel, x.Cls.IsSpecificWeapon)))
                 {
                     var items = group.ToList();
-                    var primary = items[0];
                     var allPaths = items.Select(i => i.FilePath).ToList();
+
+                    if (AreAllPathsAlreadyRegistered(baseDir, allPaths))
+                    {
+                        skippedAlreadyRegistered++;
+                        continue;
+                    }
+
+                    var primary = items[0];
                     bool allPatched = items.All(i => i.ExistingEff != 0);
                     uint? existingEff = allPatched ? primary.ExistingEff : null;
+
+                    // Pre-check patchability for red attention highlighting
+                    string attentionReason = string.Empty;
+                    bool needsAttention = false;
+                    uint testEff = existingEff ?? SlotPool.SlotEffect(PeekNextSlot());
+                    foreach (var it in items)
+                    {
+                        var testRes = TextPatcher.DarAddSelector(it.Raw, _registry.PluginName, testEff, allowOr: true);
+                        if (!testRes.Ok)
+                        {
+                            needsAttention = true;
+                            attentionReason = testRes.Note;
+                            break;
+                        }
+                    }
+                    if (!needsAttention && primary.Cls.IsSpecificWeapon)
+                    {
+                        needsAttention = true;
+                        attentionReason = "IsWorn";
+                    }
+                    if (!needsAttention && items.Any(i => i.ExistingEff != 0) && !allPatched)
+                    {
+                        needsAttention = true;
+                        attentionReason = "Partial patch";
+                    }
+
+                    if (needsAttention) attentionCount++;
 
                     string relTarget = items.Count == 1
                         ? $"_CustomConditions/{primary.SubFolderName}/_conditions.txt"
                         : $"_CustomConditions ({items.Count} variantes)";
 
-                    string status = allPatched
-                        ? $"Já patcheado (0x{existingEff:X})"
-                        : primary.Cls.IsSpecificWeapon ? "Arma específica" : "Pronto";
+                    string statusKey = !string.IsNullOrEmpty(attentionReason) && attentionReason != "IsWorn"
+                        ? "attention"
+                        : (allPatched ? "patched" : (primary.Cls.IsSpecificWeapon ? "specific" : "ready"));
+
+                    string status = statusKey switch
+                    {
+                        "patched" => T("StatusPatched", existingEff ?? 0),
+                        "specific" => T("StatusSpecific"),
+                        "attention" => T("StatusAttention", attentionReason),
+                        _ => T("StatusReady")
+                    };
 
                     _allCandidates.Add(new PatchCandidateItem
                     {
-                        Selected = !allPatched && !primary.Cls.IsSpecificWeapon,
+                        Selected = !allPatched && !primary.Cls.IsSpecificWeapon && statusKey != "attention",
                         ModName = modName,
                         ModRoot = modRoot,
                         BaseDir = baseDir,
@@ -226,6 +528,9 @@ public partial class MainWindow : Window
                         IsSpecificWeapon = primary.Cls.IsSpecificWeapon,
                         AlreadyPatched = allPatched,
                         ExistingEffectId = existingEff,
+                        NeedsAttention = needsAttention,
+                        AttentionReason = attentionReason,
+                        StatusKey = statusKey,
                         StatusLabel = status,
                         MenuName = ModAnalyzer.SuggestMenuName(cleanBaseName, primary.Cls.CombinationLabel)
                     });
@@ -242,6 +547,16 @@ public partial class MainWindow : Window
                     string oarDisplayPackName = ReadOarPackDisplayName(packFolder, packFolderName);
 
                     var subJsonFiles = new List<string>();
+                    // Also check root packFolder if it directly contains .hkx + config.json
+                    if (Directory.GetFiles(packFolder, "*.hkx").Length > 0)
+                    {
+                        string rootUser = Path.Combine(packFolder, "user.json");
+                        string rootCfg = Path.Combine(packFolder, "config.json");
+                        string? rootChosen = File.Exists(rootUser) ? rootUser : (File.Exists(rootCfg) ? rootCfg : null);
+                        if (rootChosen != null)
+                            subJsonFiles.Add(rootChosen);
+                    }
+
                     foreach (string subDir in Directory.GetDirectories(packFolder, "*", SearchOption.AllDirectories)
                                  .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                     {
@@ -255,8 +570,7 @@ public partial class MainWindow : Window
                     if (subJsonFiles.Count == 0)
                         continue;
 
-                    // Classify each subfolder JSON
-                    var classifiedSubs = new List<(string FilePath, CombatClassification Cls, uint ExistingEff)>();
+                    var classifiedSubs = new List<(string FilePath, CombatClassification Cls, uint ExistingEff, string Raw)>();
                     foreach (string jsonPath in subJsonFiles)
                     {
                         string subDir = Path.GetDirectoryName(jsonPath) ?? string.Empty;
@@ -276,28 +590,68 @@ public partial class MainWindow : Window
                             continue;
 
                         uint existingEff = TextPatcher.OarFindSelector(raw, _registry.PluginName);
-                        classifiedSubs.Add((jsonPath, cls, existingEff));
+                        classifiedSubs.Add((jsonPath, cls, existingEff, raw));
                     }
 
                     if (classifiedSubs.Count == 0)
                         continue;
 
-                    // Group directional/variant subfolders under the same OAR pack if they share the same weapon/combination
                     foreach (var group in classifiedSubs.GroupBy(x => (x.Cls.CategoryId, x.Cls.CombinationLabel, x.Cls.IsSpecificWeapon)))
                     {
                         var items = group.ToList();
-                        var primary = items[0];
                         var allPaths = items.Select(i => i.FilePath).ToList();
+
+                        if (AreAllPathsAlreadyRegistered(baseDir, allPaths))
+                        {
+                            skippedAlreadyRegistered++;
+                            continue;
+                        }
+
+                        var primary = items[0];
                         bool allPatched = items.All(i => i.ExistingEff != 0);
                         uint? existingEff = allPatched ? primary.ExistingEff : null;
 
-                        string relTarget = items.Count == 1
-                            ? Path.GetRelativePath(baseDir, primary.FilePath).Replace('\\', '/')
-                            : $"{Path.GetRelativePath(baseDir, packFolder).Replace('\\', '/')} ({items.Count} variantes)";
+                        string attentionReason = string.Empty;
+                        bool needsAttention = false;
+                        uint testEff = existingEff ?? SlotPool.SlotEffect(PeekNextSlot());
+                        foreach (var it in items)
+                        {
+                            var testRes = TextPatcher.OarAddSelector(it.Raw, _registry.PluginName, testEff);
+                            if (!testRes.Ok)
+                            {
+                                needsAttention = true;
+                                attentionReason = testRes.Note;
+                                break;
+                            }
+                        }
+                        if (!needsAttention && primary.Cls.IsSpecificWeapon)
+                        {
+                            needsAttention = true;
+                            attentionReason = "IsWorn";
+                        }
+                        if (!needsAttention && items.Any(i => i.ExistingEff != 0) && !allPatched)
+                        {
+                            needsAttention = true;
+                            attentionReason = "Partial patch";
+                        }
 
-                        string status = allPatched
-                            ? $"Já patcheado (0x{existingEff:X})"
-                            : primary.Cls.IsSpecificWeapon ? "Arma específica (IsWorn)" : "Pronto";
+                        if (needsAttention) attentionCount++;
+
+                        string relTarget = items.Count == 1
+                            ? NormalizeMeshesRelativePath(baseDir, primary.FilePath)
+                            : $"{NormalizeMeshesRelativePath(baseDir, packFolder)} ({items.Count} variantes)";
+
+                        string statusKey = !string.IsNullOrEmpty(attentionReason) && attentionReason != "IsWorn"
+                            ? "attention"
+                            : (allPatched ? "patched" : (primary.Cls.IsSpecificWeapon ? "specific" : "ready"));
+
+                        string status = statusKey switch
+                        {
+                            "patched" => T("StatusPatched", existingEff ?? 0),
+                            "specific" => T("StatusSpecific"),
+                            "attention" => T("StatusAttention", attentionReason),
+                            _ => T("StatusReady")
+                        };
 
                         string baseSuggestion = IsGenericFolderName(oarDisplayPackName)
                             ? cleanBaseName
@@ -305,7 +659,7 @@ public partial class MainWindow : Window
 
                         _allCandidates.Add(new PatchCandidateItem
                         {
-                            Selected = !allPatched && !primary.Cls.IsSpecificWeapon,
+                            Selected = !allPatched && !primary.Cls.IsSpecificWeapon && statusKey != "attention",
                             ModName = modName,
                             ModRoot = modRoot,
                             BaseDir = baseDir,
@@ -318,6 +672,9 @@ public partial class MainWindow : Window
                             IsSpecificWeapon = primary.Cls.IsSpecificWeapon,
                             AlreadyPatched = allPatched,
                             ExistingEffectId = existingEff,
+                            NeedsAttention = needsAttention,
+                            AttentionReason = attentionReason,
+                            StatusKey = statusKey,
                             StatusLabel = status,
                             MenuName = ModAnalyzer.SuggestMenuName(baseSuggestion, primary.Cls.CombinationLabel)
                         });
@@ -326,9 +683,35 @@ public partial class MainWindow : Window
             }
         }
 
-        StatusText.Text = $"Encontrados {_allCandidates.Count} conjunto(s) de combate em {modRoots.Count} pasta(s) ({skippedNonCombat} fora de combate ignorado(s)).";
+        if (attentionCount > 0)
+            SetStatus(T("ScanSummaryWarn", _allCandidates.Count, attentionCount, skippedNonCombat, skippedAlreadyRegistered), true);
+        else
+            SetStatus(T("ScanSummary", _allCandidates.Count, modRoots.Count, skippedNonCombat, skippedAlreadyRegistered), false);
+
         if (_allCandidates.Count > 0)
             CandidatesGrid.SelectedIndex = 0;
+    }
+
+    private bool AreAllPathsAlreadyRegistered(string baseDir, IReadOnlyList<string> filePaths)
+    {
+        if (_registry.PatchedPaths.Count == 0 || filePaths.Count == 0)
+            return false;
+
+        foreach (string p in filePaths)
+        {
+            string norm = NormalizeMeshesRelativePath(baseDir, p);
+            if (!_registry.PatchedPaths.Contains(norm))
+                return false;
+        }
+        return true;
+    }
+
+    private static string NormalizeMeshesRelativePath(string baseDir, string fullPath)
+    {
+        string rel = StanceRegistry.NormalizeRelativePath(Path.GetRelativePath(baseDir, fullPath));
+        if (rel.StartsWith("Meshes/", StringComparison.OrdinalIgnoreCase))
+            rel = "meshes/" + rel["Meshes/".Length..];
+        return rel;
     }
 
     private void CandidatesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -337,6 +720,7 @@ public partial class MainWindow : Window
         {
             EditMenuNameBox.Text = string.Empty;
             PatchPreviewBox.Text = string.Empty;
+            PatchPreviewBox.Foreground = WhiteBrush;
             FragmentPreviewBox.Text = string.Empty;
             return;
         }
@@ -375,7 +759,7 @@ public partial class MainWindow : Window
 
         item.MenuName = newName;
         UpdatePreviewsForItem(item);
-        StatusText.Text = $"Nome atualizado para '{newName}'.";
+        SetStatus(T("NameUpdated", newName), false);
     }
 
     private void RemoveSelectedItems_Click(object sender, RoutedEventArgs e)
@@ -386,7 +770,7 @@ public partial class MainWindow : Window
 
         if (toRemove.Count == 0)
         {
-            StatusText.Text = "Nenhum item selecionado na lista para remover.";
+            SetStatus(T("NoneToRemove"), true);
             return;
         }
 
@@ -399,10 +783,11 @@ public partial class MainWindow : Window
         {
             EditMenuNameBox.Text = string.Empty;
             PatchPreviewBox.Text = string.Empty;
+            PatchPreviewBox.Foreground = WhiteBrush;
             FragmentPreviewBox.Text = string.Empty;
         }
 
-        StatusText.Text = $"Removido(s) {toRemove.Count} item(ns) da lista ({_allCandidates.Count} restante(s)).";
+        SetStatus(T("RemovedItems", toRemove.Count, _allCandidates.Count), false);
     }
 
     private void ClearAllItems_Click(object sender, RoutedEventArgs e)
@@ -411,8 +796,9 @@ public partial class MainWindow : Window
         _allCandidates.Clear();
         EditMenuNameBox.Text = string.Empty;
         PatchPreviewBox.Text = string.Empty;
+        PatchPreviewBox.Foreground = WhiteBrush;
         FragmentPreviewBox.Text = string.Empty;
-        StatusText.Text = count > 0 ? "Lista limpa." : "A lista já está vazia.";
+        SetStatus(count > 0 ? T("ListCleared") : T("ListAlreadyEmpty"), false);
     }
 
     private void UpdatePreviewsForItem(PatchCandidateItem item)
@@ -430,10 +816,14 @@ public partial class MainWindow : Window
             : TextPatcher.OarAddSelector(raw, _registry.PluginName, previewEffect);
 
         string headerNote = item.AllTargetFilePaths.Count > 1
-            ? $"; [Pack agrupado: {item.AllTargetFilePaths.Count} variantes/direcionais receberão este mesmo slot]\n"
+            ? T("GroupedNote", item.AllTargetFilePaths.Count)
             : string.Empty;
 
-        PatchPreviewBox.Text = headerNote + (patched.Ok ? patched.Text : $"Recusado: {patched.Note}\n\n{raw}");
+        if (!string.IsNullOrEmpty(item.AttentionReason))
+            headerNote = T("AttentionHeader", item.AttentionReason) + headerNote;
+
+        PatchPreviewBox.Foreground = (!patched.Ok || item.NeedsAttention) ? RedAlertBrush : WhiteBrush;
+        PatchPreviewBox.Text = headerNote + (patched.Ok ? patched.Text : $"{T("RefusedPrefix", patched.Note)}\n\n{raw}");
 
         int previewSlot = Math.Max(1, SlotPool.SlotFromEffect(previewEffect));
         uint spellId = SlotPool.SlotSpell(previewSlot);
@@ -453,7 +843,7 @@ public partial class MainWindow : Window
         var selectedItems = _allCandidates.Where(c => c.Selected).ToList();
         if (selectedItems.Count == 0)
         {
-            MessageBox.Show(this, "Nenhum item selecionado para aplicar.", "AnimStance Patcher",
+            MessageBox.Show(this, T("NoneSelectedApply"), "AnimStance Patcher",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -461,13 +851,17 @@ public partial class MainWindow : Window
         string outRoot = OutputDirBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(outRoot))
         {
-            MessageBox.Show(this, "Indica uma pasta de saída (ex.: AnimStance Patches).", "AnimStance Patcher",
+            MessageBox.Show(this, T("MissingOutputDir"), "AnimStance Patcher",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         RefreshRegistryState();
         var usedSlots = new HashSet<int>(_registry.UsedSlots);
+        var catCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var st in _registry.Styles)
+            catCounts[st.CategoryId] = catCounts.GetValueOrDefault(st.CategoryId, 0) + 1;
+
         int packNumber = _registry.NextPackNumber;
         int appliedCount = 0;
 
@@ -492,12 +886,12 @@ public partial class MainWindow : Window
 
                     if (!res.Ok)
                     {
-                        MessageBox.Show(this, $"Falha em {targetFile}: {res.Note}", "Aviso",
+                        MessageBox.Show(this, T("ApplyFailedFile", targetFile, res.Note), T("WarningTitle"),
                             MessageBoxButton.OK, MessageBoxImage.Warning);
                         continue;
                     }
 
-                    string relFile = Path.GetRelativePath(item.BaseDir, targetFile).Replace('\\', '/');
+                    string relFile = NormalizeMeshesRelativePath(item.BaseDir, targetFile);
                     string destFile = Path.Combine(outRoot, relFile.Replace('/', Path.DirectorySeparatorChar));
                     string? destDir = Path.GetDirectoryName(destFile);
                     if (!string.IsNullOrEmpty(destDir))
@@ -514,8 +908,7 @@ public partial class MainWindow : Window
                     ? ModAnalyzer.SuggestMenuName(item.ModName, item.CombinationLabel)
                     : item.MenuName.Trim();
 
-                int catExistingCount = _registry.Styles.Count(s =>
-                    string.Equals(s.CategoryId, item.CategoryId, StringComparison.OrdinalIgnoreCase));
+                int catExistingCount = catCounts.GetValueOrDefault(item.CategoryId, 0);
                 StanceRegistry.WriteFragment(
                     outputDataRoot: outRoot,
                     packNumber: packNumber,
@@ -526,19 +919,20 @@ public partial class MainWindow : Window
                     patchedRelativePaths: patchedRelPaths,
                     existingStylesInCategory: catExistingCount);
 
+                catCounts[item.CategoryId] = catExistingCount + 1;
                 packNumber++;
                 appliedCount++;
             }
 
             RefreshRegistryState();
-            StatusText.Text = $"Concluído: {appliedCount} conjunto(s) gravado(s) em '{outRoot}' (inclui SKSE/Plugins/AnimStance.d/*.ini).";
-            MessageBox.Show(this,
-                $"Aplicados {appliedCount} conjunto(s) em:\n{outRoot}\n\nAtiva essa pasta no MO2 abaixo do pack e do AnimStance.",
+            SetStatus(T("ApplyDoneStatus", appliedCount, outRoot), false);
+            MessageBox.Show(this, T("ApplyDoneMsg", appliedCount, outRoot),
                 "AnimStance Patcher", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Erro durante a aplicação:\n{ex.Message}", "Erro",
+            SetStatus(T("ApplyErrorMsg", ex.Message), true);
+            MessageBox.Show(this, T("ApplyErrorMsg", ex.Message), T("ErrorTitle"),
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -581,7 +975,7 @@ public partial class MainWindow : Window
         return 3;
     }
 
-    private static List<string> DiscoverModRoots(string path)
+    private static List<string> DiscoverModRoots(string path, string baseModDir, string outputDir, string pluginName)
     {
         var roots = new List<string>();
         if (File.Exists(path))
@@ -592,18 +986,44 @@ public partial class MainWindow : Window
             return roots;
         }
 
+        string fullTarget = Path.GetFullPath(path).TrimEnd('/', '\\');
+        string fullBase = string.IsNullOrWhiteSpace(baseModDir) ? string.Empty : Path.GetFullPath(baseModDir).TrimEnd('/', '\\');
+        string fullOut = string.IsNullOrWhiteSpace(outputDir) ? string.Empty : Path.GetFullPath(outputDir).TrimEnd('/', '\\');
+
         if (HasAnimationTree(path))
         {
-            roots.Add(path);
+            if (!IsExcludedAnimStanceRoot(fullTarget, fullBase, fullOut, pluginName))
+                roots.Add(path);
             return roots;
         }
 
         foreach (string sub in Directory.GetDirectories(path).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
+            string fullSub = Path.GetFullPath(sub).TrimEnd('/', '\\');
+            if (IsExcludedAnimStanceRoot(fullSub, fullBase, fullOut, pluginName))
+                continue;
             if (HasAnimationTree(sub))
                 roots.Add(sub);
         }
         return roots;
+    }
+
+    private static bool IsExcludedAnimStanceRoot(string fullFolder, string fullBase, string fullOut, string pluginName)
+    {
+        if (!string.IsNullOrEmpty(fullBase) && string.Equals(fullFolder, fullBase, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!string.IsNullOrEmpty(fullOut) && string.Equals(fullFolder, fullOut, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string baseDir = ResolveBaseDataDir(fullFolder);
+        if (!string.IsNullOrWhiteSpace(pluginName) && File.Exists(Path.Combine(baseDir, pluginName)))
+            return true;
+        if (File.Exists(Path.Combine(baseDir, "SKSE", "Plugins", "AnimStance.dll")) ||
+            File.Exists(Path.Combine(baseDir, "SKSE", "Plugins", "AnimStance.ini")) ||
+            Directory.Exists(Path.Combine(baseDir, "SKSE", "Plugins", "AnimStance.d")))
+            return true;
+
+        return false;
     }
 
     private static string AscendToModRoot(string startDir)

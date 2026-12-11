@@ -2,24 +2,114 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="AnimStance Patcher — MO2 &amp; KHA-OS"
-        Height="800"
-        Width="1120"
-        MinHeight="620"
-        MinWidth="900"
+        Height="820"
+        Width="1160"
+        MinHeight="640"
+        MinWidth="920"
         AllowDrop="True"
         Drop="Window_Drop"
         DragOver="Window_DragOver"
         WindowStartupLocation="CenterScreen"
-        Background="#12161F">
+        Background="#070A10"
+        Foreground="#FFFFFF">
 
     <Window.Resources>
-        <SolidColorBrush x:Key="PanelBg" Color="#1A202C"/>
-        <SolidColorBrush x:Key="CardBg" Color="#12161F"/>
-        <SolidColorBrush x:Key="BorderSoft" Color="#2D3748"/>
-        <SolidColorBrush x:Key="TextMain" Color="#F7FAFC"/>
-        <SolidColorBrush x:Key="TextDim" Color="#A0AEC0"/>
-        <SolidColorBrush x:Key="AccentBlue" Color="#3182CE"/>
-        <SolidColorBrush x:Key="AccentRed" Color="#C53030"/>
+        <SolidColorBrush x:Key="WindowBg" Color="#070A10"/>
+        <SolidColorBrush x:Key="PanelBg" Color="#0D1320"/>
+        <SolidColorBrush x:Key="CardBg" Color="#0A0E17"/>
+        <SolidColorBrush x:Key="BorderBlue" Color="#1E3A8A"/>
+        <SolidColorBrush x:Key="BorderSoft" Color="#1D2B4A"/>
+        <SolidColorBrush x:Key="TextMain" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="TextDim" Color="#93C5FD"/>
+        <SolidColorBrush x:Key="AccentBlue" Color="#2563EB"/>
+        <SolidColorBrush x:Key="AccentBlueHover" Color="#3B82F6"/>
+        <SolidColorBrush x:Key="AccentRed" Color="#DC2626"/>
+        <SolidColorBrush x:Key="AttentionRed" Color="#FF5C5C"/>
+        <SolidColorBrush x:Key="AttentionRowBg" Color="#1F0B10"/>
+
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#101A2E"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#2563EB"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E3A8A"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#60A5FA"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="CaretBrush" Value="#60A5FA"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+        </Style>
+
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{StaticResource TextDim}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#0F1B33"/>
+            <Setter Property="Foreground" Value="#93C5FD"/>
+            <Setter Property="BorderBrush" Value="#1E3A8A"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <Style TargetType="DataGridRow">
+            <Setter Property="Background" Value="#0A0F1A"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Style.Triggers>
+                <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                    <Setter Property="Background" Value="#0E1626"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding NeedsAttention}" Value="True">
+                    <Setter Property="Background" Value="#1F0B10"/>
+                    <Setter Property="Foreground" Value="#FF5C5C"/>
+                </DataTrigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#1E3A8A"/>
+                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#1E3A8A"/>
+                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="16">
@@ -27,32 +117,45 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="185"/>
+            <RowDefinition Height="190"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Cabeçalho e resumo de slots -->
+        <!-- Header, Language Selector, and Slots Summary -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0">
-                <TextBlock Text="AnimStance Patcher" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource TextMain}"/>
-                <TextBlock Text="Arraste uma pasta de mod, um pack OAR/DAR ou a pasta 'mods' do MO2 para cá."
+                <TextBlock x:Name="TitleText" Text="AnimStance Patcher" FontSize="22" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                <TextBlock x:Name="SubtitleText"
+                           Text="Drag a mod folder, an OAR/DAR pack, or MO2's 'mods' folder here."
                            FontSize="12.5" Foreground="{StaticResource TextDim}" Margin="0,2,0,0"/>
             </StackPanel>
 
-            <Border Grid.Column="1" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderSoft}"
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                <TextBlock x:Name="LanguageLabel" Text="Language:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
+                <ComboBox x:Name="LanguageCombo" Width="130" SelectedIndex="0"
+                          Background="#0F1B33" Foreground="#000000" BorderBrush="#2563EB"
+                          SelectionChanged="LanguageCombo_SelectionChanged">
+                    <ComboBoxItem Content="English (Default)" Tag="en"/>
+                    <ComboBoxItem Content="Português (BR)" Tag="pt-BR"/>
+                    <ComboBoxItem Content="Español" Tag="es"/>
+                </ComboBox>
+            </StackPanel>
+
+            <Border Grid.Column="2" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderBlue}"
                     BorderThickness="1" CornerRadius="6" Padding="12,8" VerticalAlignment="Center">
-                <TextBlock x:Name="SlotsSummaryText" Text="Slots livres: 64 / 64 | Próx. pack: #1"
-                           FontWeight="SemiBold" Foreground="#90CDF4"/>
+                <TextBlock x:Name="SlotsSummaryText" Text="Free slots: 64 / 64 | Next pack: #1"
+                           FontWeight="SemiBold" Foreground="#60A5FA"/>
             </Border>
         </Grid>
 
-        <!-- Pastas de integração MO2 / Mod principal -->
-        <Border Grid.Row="1" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderSoft}"
+        <!-- MO2 / Main Mod Integration Folders -->
+        <Border Grid.Row="1" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderBlue}"
                 BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
             <Grid>
                 <Grid.RowDefinitions>
@@ -63,33 +166,30 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="165"/>
+                    <ColumnDefinition Width="175"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="Pasta Mods / Mod Alvo:" VerticalAlignment="Center" Foreground="{StaticResource TextMain}"/>
-                <TextBox x:Name="SourcePathBox" Grid.Row="0" Grid.Column="1" Background="{StaticResource CardBg}"
-                         Foreground="{StaticResource TextMain}" BorderBrush="{StaticResource BorderSoft}" Padding="8,5" Margin="0,0,8,0"/>
+                <TextBlock x:Name="SourceLabel" Grid.Row="0" Grid.Column="0" Text="Mods Folder / Target Mod:" VerticalAlignment="Center" Foreground="#FFFFFF"/>
+                <TextBox x:Name="SourcePathBox" Grid.Row="0" Grid.Column="1" Margin="0,0,8,0"/>
                 <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal">
-                    <Button Content="Pasta..." Click="BrowseSourceFolder_Click" Padding="12,5" Margin="0,0,6,0"/>
-                    <Button Content="Ficheiro..." Click="BrowseSingleFile_Click" Padding="12,5"/>
+                    <Button x:Name="BrowseFolderBtn" Content="Folder..." Click="BrowseSourceFolder_Click" Margin="0,0,6,0"/>
+                    <Button x:Name="BrowseFileBtn" Content="File..." Click="BrowseSingleFile_Click"/>
                 </StackPanel>
 
-                <TextBlock Grid.Row="2" Grid.Column="0" Text="Saída Patch (MO2):" VerticalAlignment="Center" Foreground="{StaticResource TextMain}"/>
-                <TextBox x:Name="OutputDirBox" Grid.Row="2" Grid.Column="1" Background="{StaticResource CardBg}"
-                         Foreground="{StaticResource TextMain}" BorderBrush="{StaticResource BorderSoft}" Padding="8,5" Margin="0,0,8,0"/>
-                <Button Grid.Row="2" Grid.Column="2" Content="Escolher Saída..." Click="BrowseOutputFolder_Click" Padding="12,5"/>
+                <TextBlock x:Name="OutputLabel" Grid.Row="2" Grid.Column="0" Text="Patch Output (MO2):" VerticalAlignment="Center" Foreground="#FFFFFF"/>
+                <TextBox x:Name="OutputDirBox" Grid.Row="2" Grid.Column="1" Margin="0,0,8,0"/>
+                <Button x:Name="BrowseOutputBtn" Grid.Row="2" Grid.Column="2" Content="Choose Output..." Click="BrowseOutputFolder_Click"/>
 
-                <TextBlock Grid.Row="4" Grid.Column="0" Text="Mod Principal / ESP:" VerticalAlignment="Center" Foreground="{StaticResource TextMain}"/>
-                <TextBox x:Name="BaseModDirBox" Grid.Row="4" Grid.Column="1" Background="{StaticResource CardBg}"
-                         Foreground="{StaticResource TextMain}" BorderBrush="{StaticResource BorderSoft}" Padding="8,5" Margin="0,0,8,0"/>
-                <Button Grid.Row="4" Grid.Column="2" Content="Atualizar Slots" Click="RefreshRegistry_Click" Padding="12,5"/>
+                <TextBlock x:Name="BaseModLabel" Grid.Row="4" Grid.Column="0" Text="Main Mod / ESP:" VerticalAlignment="Center" Foreground="#FFFFFF"/>
+                <TextBox x:Name="BaseModDirBox" Grid.Row="4" Grid.Column="1" Margin="0,0,8,0"/>
+                <Button x:Name="RefreshSlotsBtn" Grid.Row="4" Grid.Column="2" Content="Refresh Slots" Click="RefreshRegistry_Click"/>
             </Grid>
         </Border>
 
-        <!-- Lista de entradas detetadas + barra de edição e gestão da lista -->
-        <Border Grid.Row="2" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderSoft}"
+        <!-- Detected Entries + Edit / Manage Bar -->
+        <Border Grid.Row="2" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderBlue}"
                 BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
             <Grid>
                 <Grid.RowDefinitions>
@@ -103,11 +203,11 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="Packs / Conjuntos de Combate Detetados"
-                               FontWeight="SemiBold" Foreground="{StaticResource TextMain}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="DetectedHeaderText" Text="Detected Combat Packs / Sets"
+                               FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                     <CheckBox x:Name="IncludeSpecificWeaponsCheckBox" Grid.Column="1"
-                              Content="Incluir armas específicas (IsWorn)"
-                              Foreground="{StaticResource TextDim}" VerticalAlignment="Center"
+                              Content="Include specific weapons (IsWorn)"
+                              VerticalAlignment="Center"
                               Checked="FilterOption_Changed" Unchecked="FilterOption_Changed"/>
                 </Grid>
 
@@ -116,27 +216,39 @@
                           CanUserAddRows="False"
                           CanUserDeleteRows="False"
                           SelectionMode="Extended"
+                          AlternationCount="2"
                           Background="{StaticResource CardBg}"
-                          Foreground="{StaticResource TextMain}"
+                          Foreground="#FFFFFF"
                           BorderBrush="{StaticResource BorderSoft}"
-                          RowBackground="#161B26"
-                          AlternatingRowBackground="#1C2230"
                           GridLinesVisibility="Horizontal"
-                          HorizontalGridLinesBrush="#262F40"
+                          HorizontalGridLinesBrush="#172542"
+                          HeadersVisibility="Column"
                           SelectionChanged="CandidatesGrid_SelectionChanged"
                           CellEditEnding="CandidatesGrid_CellEditEnding">
                     <DataGrid.Columns>
-                        <DataGridCheckBoxColumn Header="Aplicar" Binding="{Binding Selected, UpdateSourceTrigger=PropertyChanged}" Width="60"/>
-                        <DataGridTextColumn Header="Mod / Pack" Binding="{Binding ModName}" IsReadOnly="True" Width="165"/>
-                        <DataGridTextColumn Header="Alvo (OAR / DAR)" Binding="{Binding RelativeTarget}" IsReadOnly="True" Width="210"/>
-                        <DataGridTextColumn Header="Combinação Detetada" Binding="{Binding CombinationLabel}" IsReadOnly="True" Width="145"/>
-                        <DataGridTextColumn Header="Categoria" Binding="{Binding CategoryId}" IsReadOnly="True" Width="115"/>
-                        <DataGridTextColumn Header="Nome no Menu (Editável)" Binding="{Binding MenuName, UpdateSourceTrigger=PropertyChanged}" Width="215"/>
-                        <DataGridTextColumn Header="Estado" Binding="{Binding StatusLabel}" IsReadOnly="True" Width="*"/>
+                        <DataGridCheckBoxColumn x:Name="ColApply" Header="Apply" Binding="{Binding Selected, UpdateSourceTrigger=PropertyChanged}" Width="60"/>
+                        <DataGridTextColumn x:Name="ColMod" Header="Mod / Pack" Binding="{Binding ModName}" IsReadOnly="True" Width="165"/>
+                        <DataGridTextColumn x:Name="ColTarget" Header="Target (OAR / DAR)" Binding="{Binding RelativeTarget}" IsReadOnly="True" Width="210"/>
+                        <DataGridTextColumn x:Name="ColCombo" Header="Detected Combo" Binding="{Binding CombinationLabel}" IsReadOnly="True" Width="145"/>
+                        <DataGridTextColumn x:Name="ColCategory" Header="Category" Binding="{Binding CategoryId}" IsReadOnly="True" Width="115"/>
+                        <DataGridTextColumn x:Name="ColMenuName" Header="Menu Name (Editable)" Binding="{Binding MenuName, UpdateSourceTrigger=PropertyChanged}" Width="210"/>
+                        <DataGridTextColumn x:Name="ColStatus" Header="Status" Binding="{Binding StatusLabel}" IsReadOnly="True" Width="*">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding NeedsAttention}" Value="True">
+                                            <Setter Property="Foreground" Value="#FF5C5C"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
                     </DataGrid.Columns>
                 </DataGrid>
 
-                <!-- Barra dedicada para renomear e remover/limpar lista -->
+                <!-- Edit / Remove / Clear Bar -->
                 <Grid Grid.Row="2" Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -146,20 +258,18 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Column="0" Text="Editar Nome:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,8,0"/>
-                    <TextBox x:Name="EditMenuNameBox" Grid.Column="1" Background="{StaticResource CardBg}"
-                             Foreground="{StaticResource TextMain}" BorderBrush="{StaticResource BorderSoft}"
-                             Padding="8,4" Margin="0,0,6,0" KeyDown="EditMenuNameBox_KeyDown"/>
-                    <Button Grid.Column="2" Content="Aplicar Nome" Click="ApplyMenuName_Click" Padding="10,4" Margin="0,0,12,0"/>
-                    <Button Grid.Column="3" Content="Remover Selecionado(s)" Click="RemoveSelectedItems_Click" Padding="10,4" Margin="0,0,6,0"/>
-                    <Button Grid.Column="4" Content="Limpar Lista" Click="ClearAllItems_Click" Padding="10,4"
-                            Background="{StaticResource AccentRed}" Foreground="White"/>
+                    <TextBlock x:Name="EditNameLabel" Grid.Column="0" Text="Edit Name:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,8,0"/>
+                    <TextBox x:Name="EditMenuNameBox" Grid.Column="1" Padding="8,4" Margin="0,0,6,0" KeyDown="EditMenuNameBox_KeyDown"/>
+                    <Button x:Name="ApplyNameBtn" Grid.Column="2" Content="Apply Name" Click="ApplyMenuName_Click" Padding="10,4" Margin="0,0,12,0"/>
+                    <Button x:Name="RemoveSelectedBtn" Grid.Column="3" Content="Remove Selected" Click="RemoveSelectedItems_Click" Padding="10,4" Margin="0,0,6,0"/>
+                    <Button x:Name="ClearListBtn" Grid.Column="4" Content="Clear List" Click="ClearAllItems_Click" Padding="10,4"
+                            Background="#7F1D1D" BorderBrush="#EF4444" Foreground="#FFFFFF"/>
                 </Grid>
             </Grid>
         </Border>
 
-        <!-- Pré-visualização do ficheiro patchado e do fragmento AnimStance.d/*.ini -->
-        <Border Grid.Row="3" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderSoft}"
+        <!-- Previews -->
+        <Border Grid.Row="3" Background="{StaticResource PanelBg}" BorderBrush="{StaticResource BorderBlue}"
                 BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -173,12 +283,12 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Text="Pré-visualização do Pack (config.json / _conditions.txt)"
-                               FontWeight="SemiBold" Foreground="{StaticResource TextMain}" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="PackPreviewHeader" Text="Pack Preview (config.json / _conditions.txt)"
+                               FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
                     <TextBox x:Name="PatchPreviewBox" Grid.Row="1" IsReadOnly="True"
                              AcceptsReturn="True" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                              FontFamily="Consolas" FontSize="11.5" Background="{StaticResource CardBg}"
-                             Foreground="#E2E8F0" BorderBrush="{StaticResource BorderSoft}" Padding="8"/>
+                             Foreground="#FFFFFF" BorderBrush="{StaticResource BorderSoft}" Padding="8"/>
                 </Grid>
 
                 <Grid Grid.Column="2">
@@ -186,29 +296,29 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Text="Fragmento Gerado para Menu KHA-OS (AnimStance.d/*.ini)"
-                               FontWeight="SemiBold" Foreground="{StaticResource TextMain}" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="FragmentPreviewHeader" Text="Generated KHA-OS Fragment (AnimStance.d/*.ini)"
+                               FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
                     <TextBox x:Name="FragmentPreviewBox" Grid.Row="1" IsReadOnly="True"
                              AcceptsReturn="True" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                              FontFamily="Consolas" FontSize="11.5" Background="{StaticResource CardBg}"
-                             Foreground="#9AE6B4" BorderBrush="{StaticResource BorderSoft}" Padding="8"/>
+                             Foreground="#93C5FD" BorderBrush="{StaticResource BorderSoft}" Padding="8"/>
                 </Grid>
             </Grid>
         </Border>
 
-        <!-- Barra inferior -->
+        <!-- Bottom Bar -->
         <Grid Grid.Row="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <TextBlock x:Name="StatusText" Text="Pronto." VerticalAlignment="Center" Foreground="{StaticResource TextDim}"/>
+            <TextBlock x:Name="StatusText" Text="Ready." VerticalAlignment="Center" Foreground="#FFFFFF"/>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button Content="Analisar Pasta" Click="Scan_Click" Padding="14,8" Margin="0,0,8,0"/>
-                <Button Content="Aplicar Selecionados + Gerar .INI" Click="ApplySelected_Click"
-                        Background="{StaticResource AccentBlue}" Foreground="White" FontWeight="SemiBold" Padding="16,8"/>
+                <Button x:Name="ScanBtn" Content="Scan Folder" Click="Scan_Click" Padding="14,8" Margin="0,0,8,0"/>
+                <Button x:Name="ApplyBtn" Content="Apply Selected + Generate .INI" Click="ApplySelected_Click"
+                        Background="{StaticResource AccentBlue}" BorderBrush="#60A5FA" Foreground="#FFFFFF" FontWeight="SemiBold" Padding="16,8"/>
             </StackPanel>
         </Grid>
     </Grid>
