@@ -35,9 +35,9 @@ jobs:
         run: |
           $sc = "${{ inputs.self_contained }}".ToLower() -eq "true"
           if ($sc) {
-            dotnet publish src/AnimStance.Gui/AnimStance.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish/gui
+            dotnet publish src/AnimStance.Gui/AnimStance.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o publish/gui
           } else {
-            dotnet publish src/AnimStance.Gui/AnimStance.Gui.csproj -c Release -r win-x64 --self-contained false -o publish/gui
+            dotnet publish src/AnimStance.Gui/AnimStance.Gui.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o publish/gui
           }
 
       - name: Upload GUI artifact
