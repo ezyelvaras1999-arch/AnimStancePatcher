@@ -78,6 +78,7 @@ public partial class MainWindow : Window
         string exeDir = AppDomain.CurrentDomain.BaseDirectory;
         OutputDirBox.Text = Path.Combine(exeDir, "AnimStance Patches");
         BaseModDirBox.Text = exeDir;
+        LanguageCombo.SelectedIndex = 0;
         ApplyLanguage("en");
         RefreshRegistryState();
     }
@@ -265,6 +266,7 @@ public partial class MainWindow : Window
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (SubtitleText == null) return;
         if (LanguageCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string code)
             ApplyLanguage(code);
     }

@@ -138,8 +138,8 @@
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
                 <TextBlock x:Name="LanguageLabel" Text="Language:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
-                <ComboBox x:Name="LanguageCombo" Width="130" SelectedIndex="0"
-                          Background="#0F1B33" Foreground="#000000" BorderBrush="#2563EB"
+                <ComboBox x:Name="LanguageCombo" Width="135"
+                          Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"
                           SelectionChanged="LanguageCombo_SelectionChanged">
                     <ComboBoxItem Content="English (Default)" Tag="en"/>
                     <ComboBoxItem Content="Português (BR)" Tag="pt-BR"/>
