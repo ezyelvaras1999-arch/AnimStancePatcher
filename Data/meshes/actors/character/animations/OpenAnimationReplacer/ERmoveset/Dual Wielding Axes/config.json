@@ -1,6 +1,6 @@
 {
     "name": "Dual wielding axes",
-    "priority": 18006,
+    "priority": 1000018006,
     "conditions": [
         {
             "condition": "OR",

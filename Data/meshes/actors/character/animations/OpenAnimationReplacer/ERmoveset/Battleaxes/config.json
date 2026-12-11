@@ -1,6 +1,6 @@
 {
     "name": "BattleAxes",
-    "priority": 15009,
+    "priority": 1000015009,
     "conditions": [
         {
             "condition": "IsEquippedType",

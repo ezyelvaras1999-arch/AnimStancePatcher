@@ -1,6 +1,6 @@
 {
     "name": "Base",
-    "priority": 8090020,
+    "priority": 1008090020,
     "conditions": [
         {
             "condition": "IsEquippedHasKeyword",

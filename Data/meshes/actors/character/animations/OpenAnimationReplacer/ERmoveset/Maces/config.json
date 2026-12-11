@@ -1,6 +1,6 @@
 {
     "name": "Maces",
-    "priority": 15003,
+    "priority": 1000015003,
     "conditions": [
         {
             "condition": "AND",

@@ -1,6 +1,6 @@
 {
     "name": "Base",
-    "priority": 8090025,
+    "priority": 1008090025,
     "conditions": [
         {
             "condition": "IsActorBase",

@@ -1,6 +1,6 @@
 {
     "name": "Dual wielding swords",
-    "priority": 18000,
+    "priority": 1000018000,
     "conditions": [
         {
             "condition": "OR",

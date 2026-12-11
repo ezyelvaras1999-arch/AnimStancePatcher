@@ -1,6 +1,6 @@
 {
     "name": "GreatSowrds",
-    "priority": 15007,
+    "priority": 1000015007,
     "conditions": [
         {
             "condition": "IsEquippedType",

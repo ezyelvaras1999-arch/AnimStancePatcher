@@ -1,6 +1,6 @@
 {
     "name": "Daggers",
-    "priority": 15002,
+    "priority": 1000015002,
     "conditions": [
         {
             "condition": "AND",

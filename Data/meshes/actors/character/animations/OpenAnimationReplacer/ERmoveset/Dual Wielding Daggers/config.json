@@ -1,6 +1,6 @@
 {
     "name": "Dual wielding daggers",
-    "priority": 18001,
+    "priority": 1000018001,
     "conditions": [
         {
             "condition": "IsEquippedType",

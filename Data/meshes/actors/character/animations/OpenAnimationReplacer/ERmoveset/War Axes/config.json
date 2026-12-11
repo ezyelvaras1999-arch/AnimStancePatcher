@@ -1,6 +1,6 @@
 {
     "name": "War Axes",
-    "priority": 15005,
+    "priority": 1000015005,
     "conditions": [
         {
             "condition": "AND",

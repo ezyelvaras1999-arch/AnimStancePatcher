@@ -1,6 +1,6 @@
 {
     "name": "WarHammers",
-    "priority": 15008,
+    "priority": 1000015008,
     "conditions": [
         {
             "condition": "IsEquippedType",

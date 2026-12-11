@@ -266,7 +266,7 @@ public static class ModAnalyzer
     private static readonly Regex RxDarLeft = new(@"(\bNOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarRightEmpty = new(@"IsEquippedRightType\s*\(\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarShield = new(@"(\bNOT\s+)?(?:IsEquippedLeftHasKeyword|IsEquippedHasKeyword)\s*\([^)]*ArmorShield[^)]*\)|(\bNOT\s+)?HasShield\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxIsWorn = new(@"IsWorn\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxIsWorn = new(@"\b(?:IsWorn|IsEquippedRight|IsEquippedLeft)\s*\(\s*\"", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly string[] NonCombatConditions =
     {
@@ -574,6 +574,10 @@ public static class ModAnalyzer
         if (ContainsAny(combined, "h2h_", "unarmed"))
             return new CombatClassification(true, "Unarmed", "Unarmed", string.Empty, isSpecific);
 
+        if (isSpecific && (rawText.Contains("IsEquippedRight(", StringComparison.OrdinalIgnoreCase) ||
+                           rawText.Contains("IsEquippedLeft(", StringComparison.OrdinalIgnoreCase)))
+            return new CombatClassification(true, "OneHandSword", "Specific Weapon", string.Empty, true);
+
         return new CombatClassification(false, string.Empty, string.Empty, "Sem condição de arma de combate reconhecida", isSpecific);
     }
 
@@ -794,7 +798,7 @@ public static class ModAnalyzer
         oarMap ??= WeaponTables.DefaultOarMap;
         darMap ??= WeaponTables.DefaultDarMap;
 
-        var used = new HashSet<int>(usedSlots ?? StanceRegistry.DefaultUsedSlots);
+        var used = new HashSet<int>(usedSlots ?? new[] { 1, 2 });
         int number = firstPackNumber;
         var plan = new BuildPlanResult
         {

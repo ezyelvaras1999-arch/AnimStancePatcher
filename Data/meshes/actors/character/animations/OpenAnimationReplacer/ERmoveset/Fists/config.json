@@ -1,6 +1,6 @@
 {
     "name": "Fists",
-    "priority": 15000,
+    "priority": 1000015000,
     "conditions": [
         {
             "condition": "IsEquippedType",

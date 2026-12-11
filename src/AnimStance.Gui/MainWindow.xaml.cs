@@ -166,10 +166,11 @@ public partial class MainWindow : Window
             string? animsDir = FindSubDirCaseInsensitive(baseDir, "meshes", "actors", "character", "animations");
             if (animsDir == null) continue;
 
-            // 1) DAR _CustomConditions subfolders
+            // 1) DAR _CustomConditions subfolders (agrupa variantes direcionais/keytrace da mesma arma/combinação)
             string? darCustom = FindSubDirCaseInsensitive(animsDir, "DynamicAnimationReplacer", "_CustomConditions");
             if (darCustom != null)
             {
+                var classifiedDarSubs = new List<(string FilePath, string SubFolderName, CombatClassification Cls, uint ExistingEff)>();
                 foreach (string condFile in Directory.GetFiles(darCustom, "_conditions.txt", SearchOption.AllDirectories)
                              .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
@@ -191,29 +192,42 @@ public partial class MainWindow : Window
                         continue;
 
                     uint existingEff = TextPatcher.DarFindSelector(raw, _registry.PluginName);
-                    bool alreadyPatched = existingEff != 0;
+                    classifiedDarSubs.Add((condFile, subFolderName, cls, existingEff));
+                }
 
-                    string status = alreadyPatched
+                foreach (var group in classifiedDarSubs.GroupBy(x => (x.Cls.CategoryId, x.Cls.CombinationLabel, x.Cls.IsSpecificWeapon)))
+                {
+                    var items = group.ToList();
+                    var primary = items[0];
+                    var allPaths = items.Select(i => i.FilePath).ToList();
+                    bool allPatched = items.All(i => i.ExistingEff != 0);
+                    uint? existingEff = allPatched ? primary.ExistingEff : null;
+
+                    string relTarget = items.Count == 1
+                        ? $"_CustomConditions/{primary.SubFolderName}/_conditions.txt"
+                        : $"_CustomConditions ({items.Count} variantes)";
+
+                    string status = allPatched
                         ? $"Já patcheado (0x{existingEff:X})"
-                        : cls.IsSpecificWeapon ? "Arma específica (IsWorn)" : "Pronto";
+                        : primary.Cls.IsSpecificWeapon ? "Arma específica" : "Pronto";
 
                     _allCandidates.Add(new PatchCandidateItem
                     {
-                        Selected = !alreadyPatched && !cls.IsSpecificWeapon,
+                        Selected = !allPatched && !primary.Cls.IsSpecificWeapon,
                         ModName = modName,
                         ModRoot = modRoot,
                         BaseDir = baseDir,
                         Kind = "dar",
-                        TargetFilePath = condFile,
-                        AllTargetFilePaths = new[] { condFile },
-                        RelativeTarget = $"_CustomConditions/{subFolderName}/_conditions.txt",
-                        CategoryId = cls.CategoryId,
-                        CombinationLabel = cls.CombinationLabel,
-                        IsSpecificWeapon = cls.IsSpecificWeapon,
-                        AlreadyPatched = alreadyPatched,
-                        ExistingEffectId = alreadyPatched ? existingEff : null,
+                        TargetFilePath = primary.FilePath,
+                        AllTargetFilePaths = allPaths,
+                        RelativeTarget = relTarget,
+                        CategoryId = primary.Cls.CategoryId,
+                        CombinationLabel = primary.Cls.CombinationLabel,
+                        IsSpecificWeapon = primary.Cls.IsSpecificWeapon,
+                        AlreadyPatched = allPatched,
+                        ExistingEffectId = existingEff,
                         StatusLabel = status,
-                        MenuName = ModAnalyzer.SuggestMenuName(cleanBaseName, cls.CombinationLabel)
+                        MenuName = ModAnalyzer.SuggestMenuName(cleanBaseName, primary.Cls.CombinationLabel)
                     });
                 }
             }
@@ -412,7 +426,7 @@ public partial class MainWindow : Window
             : SlotPool.SlotEffect(PeekNextSlot());
 
         PatchResult patched = item.Kind == "dar"
-            ? TextPatcher.DarAddSelector(raw, _registry.PluginName, previewEffect)
+            ? TextPatcher.DarAddSelector(raw, _registry.PluginName, previewEffect, allowOr: true)
             : TextPatcher.OarAddSelector(raw, _registry.PluginName, previewEffect);
 
         string headerNote = item.AllTargetFilePaths.Count > 1
@@ -430,7 +444,7 @@ public partial class MainWindow : Window
             $"; pack{packNum:D3}-{ModAnalyzer.Slug(item.MenuName)}.ini\n" +
             $"[Category.{item.CategoryId}]\n" +
             $"Label={catLabel}\n" +
-            $"Style0=Default (MCO)|0\n" +
+            $"Style1=Default|0\n" +
             $"Style{previewSlot}={packNum}. {item.MenuName}|0x{spellId:X}\n";
     }
 
@@ -473,7 +487,7 @@ public partial class MainWindow : Window
                 {
                     var (raw, hasBom) = ReadFileWithBom(targetFile);
                     PatchResult res = item.Kind == "dar"
-                        ? TextPatcher.DarAddSelector(raw, _registry.PluginName, effectId)
+                        ? TextPatcher.DarAddSelector(raw, _registry.PluginName, effectId, allowOr: true)
                         : TextPatcher.OarAddSelector(raw, _registry.PluginName, effectId);
 
                     if (!res.Ok)

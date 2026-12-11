@@ -466,7 +466,7 @@ public static class TextPatcher
         bool changed = false;
         int guard = 0;
 
-        while (DarFind(cur.ToString(), plugin, out var h) && guard++ < 8)
+        while (DarFind(cur.ToString(), plugin, out var h) && guard++ < 64)
         {
             string snap = cur.ToString();
             int searchFrom = h.B == 0 ? 0 : h.B - 1;
@@ -520,7 +520,7 @@ public static class TextPatcher
         return new PatchResult(true, changed, cur.ToString(), string.Empty);
     }
 
-    public static PatchResult DarAddSelector(string text, string plugin, uint effectLocal)
+    public static PatchResult DarAddSelector(string text, string plugin, uint effectLocal, bool allowOr = false)
     {
         if (!PluginIsSafe(plugin)) return PatchResult.Refused(text, "unsafe plugin name");
         if (DarFind(text, plugin, out var h) && h.Value == effectLocal)
@@ -536,12 +536,69 @@ public static class TextPatcher
             replaced = true;
         }
 
-        if (DarHasOr(baseText))
-            return PatchResult.Refused(text, "contains OR; DAR condition grouping must be edited by hand");
-
         string NL = NewlineOf(baseText);
         int b = BomLen(baseText);
-        string line = $"HasMagicEffect(\"{plugin}\"|0x{HexUpper(effectLocal)})";
+        string cond = $"HasMagicEffect(\"{plugin}\"|0x{HexUpper(effectLocal)})";
+
+        if (DarHasOr(baseText))
+        {
+            if (!allowOr)
+                return PatchResult.Refused(text, "contains OR; DAR condition grouping must be edited by hand");
+
+            string body = baseText[b..];
+            var sb = new StringBuilder();
+            sb.Append(cond).Append(" AND").Append(NL);
+            int i = 0;
+            while (i < body.Length)
+            {
+                char c = body[i];
+                if (c == ';')
+                {
+                    int start = i;
+                    while (i < body.Length && body[i] != '\n') i++;
+                    sb.Append(body, start, i - start);
+                    continue;
+                }
+                if (c == '"')
+                {
+                    int e = ReadString(body, i, null);
+                    if (e < 0)
+                    {
+                        sb.Append(body, i, body.Length - i);
+                        break;
+                    }
+                    sb.Append(body, i, e - i);
+                    i = e;
+                    continue;
+                }
+                if (char.IsLetter(c))
+                {
+                    int j = i;
+                    while (j < body.Length && (char.IsLetterOrDigit(body[j]) || body[j] == '_')) j++;
+                    if (j - i == 2 && (body[i] == 'o' || body[i] == 'O') && (body[i + 1] == 'r' || body[i + 1] == 'R'))
+                    {
+                        sb.Append(body, i, 2);
+                        i = j;
+                        while (i < body.Length && (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n'))
+                        {
+                            sb.Append(body[i]);
+                            i++;
+                        }
+                        if (i < body.Length)
+                            sb.Append(cond).Append(" AND").Append(NL);
+                        continue;
+                    }
+                    sb.Append(body, i, j - i);
+                    i = j;
+                    continue;
+                }
+                sb.Append(c);
+                i++;
+            }
+            return new PatchResult(true, true, baseText[..b] + sb.ToString(), replaced ? "replaced an existing selector" : string.Empty);
+        }
+
+        string line = cond;
         if (DarHasContent(baseText)) line += " AND";
 
         string outText = baseText[..b] + line + NL + baseText[b..];
