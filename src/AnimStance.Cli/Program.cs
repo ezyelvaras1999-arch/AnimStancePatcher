@@ -146,7 +146,8 @@ public static class Program
     // <cmd> plan [--used-slots 1,2] [--template T] <mod folder>[::<user name>] ...
     private static int RunPlan(string[] args)
     {
-        IEnumerable<int> usedSlots = new[] { 1, 2 };
+        IEnumerable<int>? usedSlots = null;
+        int firstPackNumber = StanceRegistry.DefaultNextPackNumber;
         string template = "{n}. {name}";
         var mods = new List<(string Folder, string ModName, string? UserName)>();
 
@@ -158,6 +159,7 @@ public static class Program
                 usedSlots = raw.Split(',', StringSplitOptions.RemoveEmptyEntries)
                     .Select(s => int.Parse(s.Trim(), CultureInfo.InvariantCulture))
                     .ToArray();
+                firstPackNumber = 1;
             }
             else if (args[i] == "--template" && i + 1 < args.Length)
             {
@@ -175,7 +177,7 @@ public static class Program
             }
         }
 
-        var plan = ModAnalyzer.BuildPlan(mods, usedSlots, firstPackNumber: 1, labelTemplate: template);
+        var plan = ModAnalyzer.BuildPlan(mods, usedSlots, firstPackNumber: firstPackNumber, labelTemplate: template);
         var opts = new JsonSerializerOptions
         {
             WriteIndented = true,

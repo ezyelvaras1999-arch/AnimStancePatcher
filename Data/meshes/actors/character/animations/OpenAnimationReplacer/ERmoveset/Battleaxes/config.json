@@ -1,0 +1,23 @@
+{
+    "name": "BattleAxes",
+    "priority": 15009,
+    "conditions": [
+        {
+            "condition": "IsEquippedType",
+            "requiredVersion": "1.0.0.0",
+            "Type": {
+                "value": 6.0
+            },
+            "Left hand": false
+        },
+        {
+            "condition": "HasMagicEffect",
+            "requiredVersion": "1.0.0.0",
+            "Magic effect": {
+                "pluginName": "AnimStanceLE.esp",
+                "formID": "809"
+            },
+            "Active effects only": false
+        }
+    ]
+}

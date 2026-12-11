@@ -1,0 +1,24 @@
+{
+    "name": "Base",
+    "priority": 8090022,
+    "conditions": [
+        {
+            "condition": "IsEquippedHasKeyword",
+            "requiredVersion": "1.0.0.0",
+            "Keyword": {
+                "pluginName": "NewArmoury.esp",
+                "formID": "E4581"
+            },
+            "Left hand": false
+        },
+        {
+            "condition": "HasMagicEffect",
+            "requiredVersion": "1.0.0.0",
+            "Magic effect": {
+                "pluginName": "AnimStanceLE.esp",
+                "formID": "80D"
+            },
+            "Active effects only": false
+        }
+    ]
+}

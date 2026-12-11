@@ -32,6 +32,32 @@ public sealed class RegistrySnapshot
 /// </summary>
 public static class StanceRegistry
 {
+    public static readonly IReadOnlyList<(int Slot, int PackNumber, string CategoryId, string StyleName)> BuiltInDefaultPacks = new[]
+    {
+        (1,  1,  "Unarmed",      "ER Moveset Unarmed"),
+        (2,  2,  "OneHandSword", "ER Moveset Sword 1H"),
+        (3,  3,  "OneHandSword", "ER Moveset Dual Sword"),
+        (4,  4,  "Dagger",       "ER Moveset Dagger"),
+        (5,  5,  "Dagger",       "ER Moveset Dual Dagger"),
+        (6,  6,  "OneHandAxe",   "ER Moveset Axe 1H"),
+        (7,  7,  "OneHandAxe",   "ER Moveset Dual Axe"),
+        (8,  8,  "OneHandMace",  "ER Moveset Mace 1H"),
+        (9,  9,  "TwoHandSword", "ER Moveset Greatsword 2H"),
+        (10, 10, "TwoHandAxe",   "ER Moveset Battleaxe 2H"),
+        (11, 11, "TwoHandAxe",   "ER Moveset Warhammer 2H"),
+        (12, 12, "TwoHandAxe",   "AnimatedArmoury CrossNaginata"),
+        (13, 13, "TwoHandSword", "AnimatedArmoury Lance"),
+        (14, 14, "TwoHandAxe",   "AnimatedArmoury Twinblades"),
+        (15, 15, "OneHandSword", "AnimatedArmoury Rapier"),
+        (16, 16, "OneHandSword", "AnimatedArmoury Dual Rapier"),
+        (17, 17, "Dagger",       "AnimatedArmoury Beastclaws"),
+    };
+
+    public static IReadOnlyList<int> DefaultUsedSlots { get; } =
+        BuiltInDefaultPacks.Select(p => p.Slot).ToArray();
+
+    public const int DefaultNextPackNumber = 18;
+
     private static readonly Regex RxStyle = new(@"^Style(\d+)\s*=\s*(.+?)\|\s*(0x[0-9a-fA-F]+|\d+)\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxPackComment = new(@"^;\s*pack:\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxPackFile = new(@"^pack(\d+)-", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -76,6 +102,24 @@ public static class StanceRegistry
                     }
                 }
             }
+        }
+
+        foreach (var (slot, packNum, catId, styleName) in BuiltInDefaultPacks)
+        {
+            if (!usedSlots.Contains(slot))
+            {
+                usedSlots.Add(slot);
+                styles.Add(new RegisteredStyle(
+                    Slot: slot,
+                    SpellFormId: SlotPool.SlotSpell(slot),
+                    EffectFormId: SlotPool.SlotEffect(slot),
+                    CategoryId: catId,
+                    StyleName: styleName,
+                    SourceFile: $"[built-in] pack{packNum:D3}-{ModAnalyzer.Slug(styleName)}.ini",
+                    PackNumber: packNum));
+            }
+            if (packNum > maxPackNumber)
+                maxPackNumber = packNum;
         }
 
         return new RegistrySnapshot

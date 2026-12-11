@@ -1,0 +1,33 @@
+{
+    "name": "Base",
+    "priority": 8090024,
+    "conditions": [
+        {
+            "condition": "IsEquippedHasKeyword",
+            "requiredVersion": "1.0.0.0",
+            "Keyword": {
+                "pluginName": "NewArmoury.esp",
+                "formID": "801"
+            },
+            "Left hand": false
+        },
+        {
+            "condition": "IsEquippedHasKeyword",
+            "requiredVersion": "1.0.0.0",
+            "Keyword": {
+                "pluginName": "NewArmoury.esp",
+                "formID": "801"
+            },
+            "Left hand": true
+        },
+        {
+            "condition": "HasMagicEffect",
+            "requiredVersion": "1.0.0.0",
+            "Magic effect": {
+                "pluginName": "AnimStanceLE.esp",
+                "formID": "80F"
+            },
+            "Active effects only": false
+        }
+    ]
+}

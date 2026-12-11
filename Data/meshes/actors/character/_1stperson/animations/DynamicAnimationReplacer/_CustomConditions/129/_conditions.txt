@@ -1,0 +1,2 @@
+HasMagicEffect("AnimStanceLE.esp"|0x1000) AND
+IsEquippedLeftHasKeyword("NewArmoury.esp" | 0x19aab4)

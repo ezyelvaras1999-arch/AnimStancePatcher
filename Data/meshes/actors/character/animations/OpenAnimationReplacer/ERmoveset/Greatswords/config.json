@@ -1,0 +1,23 @@
+{
+    "name": "GreatSowrds",
+    "priority": 15007,
+    "conditions": [
+        {
+            "condition": "IsEquippedType",
+            "requiredVersion": "1.0.0.0",
+            "Type": {
+                "value": 5.0
+            },
+            "Left hand": false
+        },
+        {
+            "condition": "HasMagicEffect",
+            "requiredVersion": "1.0.0.0",
+            "Magic effect": {
+                "pluginName": "AnimStanceLE.esp",
+                "formID": "808"
+            },
+            "Active effects only": false
+        }
+    ]
+}
