@@ -237,11 +237,7 @@ public static class StanceRegistry
         int styleIndex = existingStylesInCategory + 1;
         lines.Add($"[Category.{categoryId}]");
         lines.Add($"Label={catLabel}");
-        if (styleIndex == 1)
-        {
-            lines.Add("Style1=Default|0");
-            styleIndex = 2;
-        }
+
         lines.Add($"Style{styleIndex}={label}|0x{spellId:X}");
 
         string fileName = $"pack{packNumber:D3}-{ModAnalyzer.Slug(styleName)}.ini";

@@ -19,13 +19,21 @@ namespace AnimStance.Gui;
 public sealed class PatchCandidateItem : INotifyPropertyChanged
 {
     private bool _selected;
+    private bool _appliedJustNow;
     private string _menuName = string.Empty;
     private string _statusLabel = "Ready";
+    private string _statusKey = "ready";
 
     public bool Selected
     {
         get => _selected;
         set { if (_selected != value) { _selected = value; OnPropertyChanged(); } }
+    }
+
+    public bool AppliedJustNow
+    {
+        get => _appliedJustNow;
+        set { if (_appliedJustNow != value) { _appliedJustNow = value; OnPropertyChanged(); } }
     }
 
     public string ModName { get; init; } = string.Empty;
@@ -42,7 +50,12 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
     public uint? ExistingEffectId { get; init; }
     public bool NeedsAttention { get; init; }
     public string AttentionReason { get; init; } = string.Empty;
-    public string StatusKey { get; init; } = "ready";
+
+    public string StatusKey
+    {
+        get => _statusKey;
+        set { if (_statusKey != value) { _statusKey = value; OnPropertyChanged(); } }
+    }
 
     public string StatusLabel
     {
@@ -65,10 +78,16 @@ public partial class MainWindow : Window
 {
     private static readonly Brush WhiteBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
     private static readonly Brush RedAlertBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x5C, 0x5C));
+    private static readonly Brush GreenOkBrush = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80));
+    private static readonly Brush BlueBorderBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x2B, 0x4A));
 
     private readonly ObservableCollection<PatchCandidateItem> _allCandidates = new();
     private RegistrySnapshot _registry = new();
+    private ModManagerDetectionResult? _detectedEnv;
     private string _lang = "en";
+    private bool _loadingHotkey;
+    private bool _isListExpanded;
+    private bool _isEditingCell;
 
     public MainWindow()
     {
@@ -76,12 +95,37 @@ public partial class MainWindow : Window
         CandidatesGrid.ItemsSource = _allCandidates;
 
         string exeDir = AppDomain.CurrentDomain.BaseDirectory;
-        OutputDirBox.Text = Path.Combine(exeDir, "AnimStance Patches");
-        BaseModDirBox.Text = exeDir;
+        _detectedEnv = ModManagerLocator.Detect(exeDir);
+
+        if (!string.IsNullOrEmpty(_detectedEnv.InstalledModDir))
+        {
+            BaseModDirBox.Text = _detectedEnv.InstalledModDir;
+            OutputDirBox.Text = _detectedEnv.InstalledModDir;
+        }
+        else
+        {
+            BaseModDirBox.Text = string.Empty;
+            OutputDirBox.Text = Path.Combine(exeDir, "AnimStance Patches");
+        }
+
+        if (!string.IsNullOrEmpty(_detectedEnv.ModsSourceDir))
+            SourcePathBox.Text = _detectedEnv.ModsSourceDir;
+
         LanguageCombo.SelectedIndex = 0;
         ApplyLanguage("en");
         RefreshRegistryState();
         LoadHotkeyFromIni();
+
+        if (!_detectedEnv.IsInstalled)
+        {
+            BaseModDirBox.BorderBrush = RedAlertBrush;
+            SetStatus(T("ModNotFoundWarn"), true);
+        }
+        else
+        {
+            BaseModDirBox.BorderBrush = BlueBorderBrush;
+            SetStatus(T("ModAutoDetected", _detectedEnv.ManagerKind, _detectedEnv.InstalledModDir!), false);
+        }
     }
 
     private string T(string key, params object[] args)
@@ -89,18 +133,21 @@ public partial class MainWindow : Window
         string raw = (_lang, key) switch
         {
             // English (Default)
-            ("en", "Subtitle") => "Drag a mod folder, an OAR/DAR pack, or MO2's 'mods' folder here.",
+            ("en", "Subtitle") => "Drag a mod folder, an OAR/DAR pack, or MO2/Vortex mods folder here.",
             ("en", "Hotkey") => "Menu Hotkey:",
             ("en", "Language") => "Language:",
+            ("en", "HelpBtn") => "? How to Use",
+            ("en", "ExpandList") => "Expand List",
+            ("en", "CollapseList") => "Restore Layout",
             ("en", "SlotsSummary") => "Free slots: {0} / {1} | Next pack: #{2}",
             ("en", "SourceLabel") => "Mods Folder / Target Mod:",
             ("en", "BrowseFolder") => "Folder...",
             ("en", "BrowseFile") => "File...",
-            ("en", "OutputLabel") => "Patch Output (MO2):",
+            ("en", "OutputLabel") => "Patch Output (Installed Mod):",
             ("en", "BrowseOutput") => "Choose Output...",
-            ("en", "BaseModLabel") => "Main Mod / ESP:",
+            ("en", "BaseModLabel") => "Installed Mod / ESP:",
             ("en", "RefreshSlots") => "Refresh Slots",
-            ("en", "DetectedHeader") => "Detected Combat Packs / Sets",
+            ("en", "DetectedHeader") => "Detected Combat Packs / Sets  (Space: Toggle | Del/Backspace: Remove | Enter: Apply)",
             ("en", "IncludeSpecific") => "Include specific weapons (IsWorn)",
             ("en", "ColApply") => "Apply",
             ("en", "ColMod") => "Mod / Pack",
@@ -118,6 +165,8 @@ public partial class MainWindow : Window
             ("en", "ScanBtn") => "Scan Folder",
             ("en", "ApplyBtn") => "Apply Selected + Generate .INI",
             ("en", "Ready") => "Ready.",
+            ("en", "ModAutoDetected") => "Detected {0}: installed mod at '{1}'.",
+            ("en", "ModNotFoundWarn") => "WARNING: AnimStance mod folder not found or not installed! Select 'Installed Mod / ESP' manually.",
             ("en", "HotkeySaved") => "Menu hotkey saved to AnimStance.ini (DIK={0}).",
             ("en", "SlotsRefreshed") => "Slots refreshed: {0} free of {1}.",
             ("en", "InvalidPath") => "Invalid or missing path.",
@@ -128,38 +177,57 @@ public partial class MainWindow : Window
             ("en", "RemovedItems") => "Removed {0} item(s) from the list ({1} remaining).",
             ("en", "ListCleared") => "List cleared.",
             ("en", "ListAlreadyEmpty") => "The list is already empty.",
-            ("en", "NoneSelectedApply") => "No item selected to apply.",
-            ("en", "MissingOutputDir") => "Please specify an output folder (e.g. AnimStance Patches).",
+            ("en", "NoneSelectedApply") => "No item checked to apply. Use Space or click the checkbox.",
+            ("en", "MissingOutputDir") => "Please specify an output folder (your installed AnimStance mod folder).",
             ("en", "ApplyFailedFile") => "Failed on {0}: {1}",
             ("en", "WarningTitle") => "Attention",
             ("en", "ErrorTitle") => "Error",
-            ("en", "ApplyDoneStatus") => "Done: {0} set(s) written to '{1}' (includes SKSE/Plugins/AnimStance.d/*.ini).",
-            ("en", "ApplyDoneMsg") => "Applied {0} set(s) in:\n{1}\n\nEnable this folder in MO2 below the animation packs and AnimStance.",
+            ("en", "ApplyDoneStatus") => "Done: {0} set(s) written to '{1}'.",
+            ("en", "ApplyDoneMsg") => "Applied {0} set(s) directly into:\n{1}\n\nNext scan will skip already applied packs.",
             ("en", "ApplyErrorMsg") => "Error while applying:\n{0}",
             ("en", "StatusReady") => "Ready",
+            ("en", "StatusApplied") => "Applied!",
             ("en", "StatusPatched") => "Already patched (0x{0:X})",
             ("en", "StatusSpecific") => "Attention: Specific weapon (IsWorn)",
             ("en", "StatusAttention") => "Attention: {0}",
             ("en", "RefusedPrefix") => "REFUSED / MANUAL EDIT REQUIRED: {0}",
             ("en", "GroupedNote") => "; [Grouped pack: {0} variants/directional folders will share this slot]\n",
             ("en", "AttentionHeader") => "; [ATTENTION: {0}]\n",
-            ("en", "DlgSelectFolder") => "Select mod folder or MO2 'mods' folder",
+            ("en", "DlgSelectFolder") => "Select mod folder or MO2/Vortex mods folder",
             ("en", "DlgSelectFile") => "Select config.json, user.json or _conditions.txt",
-            ("en", "DlgSelectOutput") => "Select output folder (e.g. AnimStance Patches or Data)",
+            ("en", "DlgSelectOutput") => "Select output folder (installed AnimStance mod)",
+            ("en", "HelpTitle") => "How to Use — AnimStance Patcher",
+            ("en", "HelpBody") =>
+                "STEP BY STEP:\n" +
+                "1. Check that 'Installed Mod / ESP' and 'Patch Output' point to your installed AnimStance folder (auto-detected via MO2/Vortex).\n" +
+                "2. Select your MO2/Vortex 'mods' folder (or drag a mod folder) and click 'Scan Folder'.\n" +
+                "3. Select one or more rows with Mouse or Shift + Arrow Keys:\n" +
+                "   • Space = Check / Uncheck selected rows\n" +
+                "   • Delete / Backspace = Remove selected rows from list\n" +
+                "   • Enter = Apply checked rows + generate .INI\n" +
+                "4. Applied rows turn GREEN and won't show up again on the next scan.\n" +
+                "5. Optionally pick a 'Menu Hotkey' (e.g. F9) to open/close the in-game menu directly.\n\n" +
+                "WHAT TO AVOID:\n" +
+                "• Do NOT rename or duplicate the AnimStance default packs (ERmoveset / AnimatedArmoury); they are already the built-in default.\n" +
+                "• Avoid applying RED rows blindly — red indicates an error, incompatibility, or IsWorn condition that may need manual review.\n" +
+                "• In-game, if an animation doesn't update immediately after switching, sheathe and draw your weapon once.",
 
             // Portuguese (BR)
-            ("pt-BR", "Subtitle") => "Arraste uma pasta de mod, um pack OAR/DAR ou a pasta 'mods' do MO2 para cá.",
+            ("pt-BR", "Subtitle") => "Arraste uma pasta de mod, um pack OAR/DAR ou a pasta 'mods' do MO2/Vortex para cá.",
             ("pt-BR", "Hotkey") => "Atalho Menu:",
             ("pt-BR", "Language") => "Idioma:",
+            ("pt-BR", "HelpBtn") => "? Como Usar",
+            ("pt-BR", "ExpandList") => "Expandir Lista",
+            ("pt-BR", "CollapseList") => "Restaurar Layout",
             ("pt-BR", "SlotsSummary") => "Slots livres: {0} / {1} | Próx. pack: #{2}",
             ("pt-BR", "SourceLabel") => "Pasta Mods / Mod Alvo:",
             ("pt-BR", "BrowseFolder") => "Pasta...",
             ("pt-BR", "BrowseFile") => "Arquivo...",
-            ("pt-BR", "OutputLabel") => "Saída Patch (MO2):",
+            ("pt-BR", "OutputLabel") => "Saída Patch (Mod Instalado):",
             ("pt-BR", "BrowseOutput") => "Escolher Saída...",
-            ("pt-BR", "BaseModLabel") => "Mod Principal / ESP:",
+            ("pt-BR", "BaseModLabel") => "Mod Instalado / ESP:",
             ("pt-BR", "RefreshSlots") => "Atualizar Slots",
-            ("pt-BR", "DetectedHeader") => "Packs / Conjuntos de Combate Detectados",
+            ("pt-BR", "DetectedHeader") => "Packs / Conjuntos de Combate  (Espaço: Marcar | Del/Backspace: Remover | Enter: Aplicar)",
             ("pt-BR", "IncludeSpecific") => "Incluir armas específicas (IsWorn)",
             ("pt-BR", "ColApply") => "Aplicar",
             ("pt-BR", "ColMod") => "Mod / Pack",
@@ -177,6 +245,8 @@ public partial class MainWindow : Window
             ("pt-BR", "ScanBtn") => "Analisar Pasta",
             ("pt-BR", "ApplyBtn") => "Aplicar Selecionados + Gerar .INI",
             ("pt-BR", "Ready") => "Pronto.",
+            ("pt-BR", "ModAutoDetected") => "Detectado ({0}): mod instalado em '{1}'.",
+            ("pt-BR", "ModNotFoundWarn") => "AVISO: Pasta do mod AnimStance não encontrada ou não instalada! Selecione 'Mod Instalado / ESP' manualmente.",
             ("pt-BR", "HotkeySaved") => "Atalho do menu salvo em AnimStance.ini (DIK={0}).",
             ("pt-BR", "SlotsRefreshed") => "Slots atualizados: {0} livres de {1}.",
             ("pt-BR", "InvalidPath") => "Caminho inválido ou inexistente.",
@@ -187,38 +257,57 @@ public partial class MainWindow : Window
             ("pt-BR", "RemovedItems") => "Removido(s) {0} item(ns) da lista ({1} restante(s)).",
             ("pt-BR", "ListCleared") => "Lista limpa.",
             ("pt-BR", "ListAlreadyEmpty") => "A lista já está vazia.",
-            ("pt-BR", "NoneSelectedApply") => "Nenhum item selecionado para aplicar.",
-            ("pt-BR", "MissingOutputDir") => "Indique uma pasta de saída (ex.: AnimStance Patches).",
+            ("pt-BR", "NoneSelectedApply") => "Nenhum item marcado para aplicar. Use Espaço ou clique na caixa de seleção.",
+            ("pt-BR", "MissingOutputDir") => "Indique a pasta de saída (a pasta onde o AnimStance está instalado).",
             ("pt-BR", "ApplyFailedFile") => "Falha em {0}: {1}",
             ("pt-BR", "WarningTitle") => "Atenção",
             ("pt-BR", "ErrorTitle") => "Erro",
-            ("pt-BR", "ApplyDoneStatus") => "Concluído: {0} conjunto(s) gravado(s) em '{1}' (inclui SKSE/Plugins/AnimStance.d/*.ini).",
-            ("pt-BR", "ApplyDoneMsg") => "Aplicados {0} conjunto(s) em:\n{1}\n\nAtive essa pasta no MO2 abaixo dos packs e do AnimStance.",
+            ("pt-BR", "ApplyDoneStatus") => "Concluído: {0} conjunto(s) gravado(s) em '{1}'.",
+            ("pt-BR", "ApplyDoneMsg") => "Aplicados {0} conjunto(s) diretamente em:\n{1}\n\nNa próxima análise, os packs aplicados não aparecerão mais.",
             ("pt-BR", "ApplyErrorMsg") => "Erro durante a aplicação:\n{0}",
             ("pt-BR", "StatusReady") => "Pronto",
+            ("pt-BR", "StatusApplied") => "Aplicado!",
             ("pt-BR", "StatusPatched") => "Já patcheado (0x{0:X})",
             ("pt-BR", "StatusSpecific") => "Atenção: Arma específica (IsWorn)",
             ("pt-BR", "StatusAttention") => "Atenção: {0}",
             ("pt-BR", "RefusedPrefix") => "RECUSADO / EDIÇÃO MANUAL NECESSÁRIA: {0}",
             ("pt-BR", "GroupedNote") => "; [Pack agrupado: {0} variantes/direcionais receberão este mesmo slot]\n",
             ("pt-BR", "AttentionHeader") => "; [ATENÇÃO: {0}]\n",
-            ("pt-BR", "DlgSelectFolder") => "Selecionar pasta do mod ou pasta 'mods' do MO2",
+            ("pt-BR", "DlgSelectFolder") => "Selecionar pasta do mod ou pasta 'mods' do MO2/Vortex",
             ("pt-BR", "DlgSelectFile") => "Selecionar config.json, user.json ou _conditions.txt",
-            ("pt-BR", "DlgSelectOutput") => "Selecionar pasta de saída (ex.: AnimStance Patches ou Data)",
+            ("pt-BR", "DlgSelectOutput") => "Selecionar pasta de saída (mod AnimStance instalado)",
+            ("pt-BR", "HelpTitle") => "Como Usar — AnimStance Patcher",
+            ("pt-BR", "HelpBody") =>
+                "PASSO A PASSO:\n" +
+                "1. Confira se 'Mod Instalado / ESP' e 'Saída Patch' apontam para a pasta onde o AnimStance está instalado (detectado via MO2/Vortex).\n" +
+                "2. Selecione sua pasta 'mods' do MO2/Vortex (ou arraste um mod) e clique em 'Analisar Pasta'.\n" +
+                "3. Selecione linhas com o Mouse ou Shift + Setas:\n" +
+                "   • Espaço = Marcar / Desmarcar itens selecionados\n" +
+                "   • Delete / Backspace = Remover da lista\n" +
+                "   • Enter = Aplicar os marcados + gerar .INI\n" +
+                "4. Após aplicar, as linhas ficam VERDES e não aparecerão novamente na próxima abertura.\n" +
+                "5. Se quiser, escolha um 'Atalho Menu' (ex.: F9) para abrir/fechar o menu direto no jogo.\n\n" +
+                "O QUE EVITAR:\n" +
+                "• NÃO duplique os packs padrão do AnimStance (ERmoveset / AnimatedArmoury); eles já vêm integrados como padrão.\n" +
+                "• Evite aplicar itens em VERMELHO sem revisar — vermelho indica erro, incompatibilidade ou condição IsWorn que exige atenção manual.\n" +
+                "• No jogo, se a animação não mudar na hora após trocar, guarde e saque a arma novamente.",
 
             // Spanish
-            ("es", "Subtitle") => "Arrastra una carpeta de mod, un pack OAR/DAR o la carpeta 'mods' de MO2 aquí.",
+            ("es", "Subtitle") => "Arrastra una carpeta de mod, un pack OAR/DAR o la carpeta 'mods' de MO2/Vortex aquí.",
             ("es", "Hotkey") => "Atajo Menú:",
             ("es", "Language") => "Idioma:",
+            ("es", "HelpBtn") => "? Cómo Usar",
+            ("es", "ExpandList") => "Expandir Lista",
+            ("es", "CollapseList") => "Restaurar Diseño",
             ("es", "SlotsSummary") => "Ranuras libres: {0} / {1} | Próx. pack: #{2}",
             ("es", "SourceLabel") => "Carpeta Mods / Mod Objetivo:",
             ("es", "BrowseFolder") => "Carpeta...",
             ("es", "BrowseFile") => "Archivo...",
-            ("es", "OutputLabel") => "Salida Patch (MO2):",
+            ("es", "OutputLabel") => "Salida Patch (Mod Instalado):",
             ("es", "BrowseOutput") => "Elegir Salida...",
-            ("es", "BaseModLabel") => "Mod Principal / ESP:",
+            ("es", "BaseModLabel") => "Mod Instalado / ESP:",
             ("es", "RefreshSlots") => "Actualizar Ranuras",
-            ("es", "DetectedHeader") => "Packs / Conjuntos de Combate Detectados",
+            ("es", "DetectedHeader") => "Packs / Conjuntos de Combate  (Espacio: Marcar | Supr/Retroceso: Quitar | Enter: Aplicar)",
             ("es", "IncludeSpecific") => "Incluir armas específicas (IsWorn)",
             ("es", "ColApply") => "Aplicar",
             ("es", "ColMod") => "Mod / Pack",
@@ -236,6 +325,8 @@ public partial class MainWindow : Window
             ("es", "ScanBtn") => "Analizar Carpeta",
             ("es", "ApplyBtn") => "Aplicar Seleccionados + Generar .INI",
             ("es", "Ready") => "Listo.",
+            ("es", "ModAutoDetected") => "Detectado ({0}): mod instalado en '{1}'.",
+            ("es", "ModNotFoundWarn") => "AVISO: ¡No se encontró la carpeta de AnimStance o no está instalado! Selecciona 'Mod Instalado / ESP' manualmente.",
             ("es", "HotkeySaved") => "Atajo del menú guardado en AnimStance.ini (DIK={0}).",
             ("es", "SlotsRefreshed") => "Ranuras actualizadas: {0} libres de {1}.",
             ("es", "InvalidPath") => "Ruta inválida o inexistente.",
@@ -246,24 +337,40 @@ public partial class MainWindow : Window
             ("es", "RemovedItems") => "Se eliminaron {0} elemento(s) de la lista ({1} restante(s)).",
             ("es", "ListCleared") => "Lista limpiada.",
             ("es", "ListAlreadyEmpty") => "La lista ya está vacía.",
-            ("es", "NoneSelectedApply") => "Ningún elemento seleccionado para aplicar.",
-            ("es", "MissingOutputDir") => "Indica una carpeta de salida (ej. AnimStance Patches).",
+            ("es", "NoneSelectedApply") => "Ningún elemento marcado para aplicar. Usa Espacio o haz clic en la casilla.",
+            ("es", "MissingOutputDir") => "Indica la carpeta de salida (donde está instalado AnimStance).",
             ("es", "ApplyFailedFile") => "Error en {0}: {1}",
             ("es", "WarningTitle") => "Atención",
             ("es", "ErrorTitle") => "Error",
-            ("es", "ApplyDoneStatus") => "Completado: {0} conjunto(s) guardado(s) en '{1}' (incluye SKSE/Plugins/AnimStance.d/*.ini).",
-            ("es", "ApplyDoneMsg") => "Se aplicaron {0} conjunto(s) en:\n{1}\n\nActiva esta carpeta en MO2 debajo de los packs y de AnimStance.",
+            ("es", "ApplyDoneStatus") => "Completado: {0} conjunto(s) guardado(s) en '{1}'.",
+            ("es", "ApplyDoneMsg") => "Se aplicaron {0} conjunto(s) directamente en:\n{1}\n\nEn el próximo análisis no volverán a aparecer.",
             ("es", "ApplyErrorMsg") => "Error al aplicar:\n{0}",
             ("es", "StatusReady") => "Listo",
+            ("es", "StatusApplied") => "¡Aplicado!",
             ("es", "StatusPatched") => "Ya parcheado (0x{0:X})",
             ("es", "StatusSpecific") => "Atención: Arma específica (IsWorn)",
             ("es", "StatusAttention") => "Atención: {0}",
             ("es", "RefusedPrefix") => "RECHAZADO / EDICIÓN MANUAL NECESARIA: {0}",
             ("es", "GroupedNote") => "; [Pack agrupado: {0} variantes/direccionales compartirán esta ranura]\n",
             ("es", "AttentionHeader") => "; [ATENCIÓN: {0}]\n",
-            ("es", "DlgSelectFolder") => "Seleccionar carpeta del mod o carpeta 'mods' de MO2",
+            ("es", "DlgSelectFolder") => "Seleccionar carpeta del mod o carpeta 'mods' de MO2/Vortex",
             ("es", "DlgSelectFile") => "Seleccionar config.json, user.json o _conditions.txt",
-            ("es", "DlgSelectOutput") => "Seleccionar carpeta de salida (ej. AnimStance Patches o Data)",
+            ("es", "DlgSelectOutput") => "Seleccionar carpeta de salida (mod AnimStance instalado)",
+            ("es", "HelpTitle") => "Cómo Usar — AnimStance Patcher",
+            ("es", "HelpBody") =>
+                "PASO A PASO:\n" +
+                "1. Verifica que 'Mod Instalado / ESP' y 'Salida Patch' apunten a tu carpeta instalada de AnimStance (detectada vía MO2/Vortex).\n" +
+                "2. Selecciona tu carpeta 'mods' de MO2/Vortex (o arrastra un mod) y pulsa 'Analizar Carpeta'.\n" +
+                "3. Selecciona filas con el Ratón o Shift + Flechas:\n" +
+                "   • Espacio = Marcar / Desmarcar filas seleccionadas\n" +
+                "   • Supr / Retroceso = Eliminar de la lista\n" +
+                "   • Enter = Aplicar las marcadas + generar .INI\n" +
+                "4. Las filas aplicadas se vuelven VERDES y no aparecerán en el próximo análisis.\n" +
+                "5. Si deseas, elige un 'Atajo Menú' (ej. F9) para abrir/cerrar el menú directo en el juego.\n\n" +
+                "QUÉ EVITAR:\n" +
+                "• NO dupliques los packs por defecto de AnimStance (ERmoveset / AnimatedArmoury); ya vienen integrados.\n" +
+                "• Evita aplicar filas en ROJO sin revisar — rojo indica error, incompatibilidad o condición IsWorn.\n" +
+                "• En el juego, si la animación no cambia de inmediato, guarda y vuelve a desenfundar el arma.",
 
             _ => key
         };
@@ -271,7 +378,135 @@ public partial class MainWindow : Window
         return args.Length > 0 ? string.Format(raw, args) : raw;
     }
 
-    private bool _loadingHotkey;
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SubtitleText == null) return;
+        if (LanguageCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string code)
+            ApplyLanguage(code);
+    }
+
+    private void ApplyLanguage(string langCode)
+    {
+        _lang = langCode;
+        SubtitleText.Text = T("Subtitle");
+        HotkeyLabel.Text = T("Hotkey");
+        LanguageLabel.Text = T("Language");
+        HelpBtn.Content = T("HelpBtn");
+        ExpandListBtn.Content = _isListExpanded ? T("CollapseList") : T("ExpandList");
+        SourceLabel.Text = T("SourceLabel");
+        BrowseFolderBtn.Content = T("BrowseFolder");
+        BrowseFileBtn.Content = T("BrowseFile");
+        OutputLabel.Text = T("OutputLabel");
+        BrowseOutputBtn.Content = T("BrowseOutput");
+        BaseModLabel.Text = T("BaseModLabel");
+        RefreshSlotsBtn.Content = T("RefreshSlots");
+        DetectedHeaderText.Text = T("DetectedHeader");
+        IncludeSpecificWeaponsCheckBox.Content = T("IncludeSpecific");
+        ColApply.Header = T("ColApply");
+        ColMod.Header = T("ColMod");
+        ColTarget.Header = T("ColTarget");
+        ColCombo.Header = T("ColCombo");
+        ColCategory.Header = T("ColCategory");
+        ColMenuName.Header = T("ColMenuName");
+        ColStatus.Header = T("ColStatus");
+        EditNameLabel.Text = T("EditName");
+        ApplyNameBtn.Content = T("ApplyName");
+        RemoveSelectedBtn.Content = T("RemoveSelected");
+        ClearListBtn.Content = T("ClearList");
+        PackPreviewHeader.Text = T("PackPreview");
+        FragmentPreviewHeader.Text = T("FragmentPreview");
+        ScanBtn.Content = T("ScanBtn");
+        ApplyBtn.Content = T("ApplyBtn");
+
+        SlotsSummaryText.Text = T("SlotsSummary", _registry.FreeSlotCount, SlotPool.DefaultSlotCount, _registry.NextPackNumber);
+
+        foreach (var item in _allCandidates)
+        {
+            item.StatusLabel = item.StatusKey switch
+            {
+                "applied" => T("StatusApplied"),
+                "patched" => T("StatusPatched", item.ExistingEffectId ?? 0),
+                "specific" => T("StatusSpecific"),
+                "attention" => T("StatusAttention", item.AttentionReason),
+                _ => T("StatusReady")
+            };
+        }
+
+        if (_allCandidates.Count == 0 && (_detectedEnv == null || _detectedEnv.IsInstalled))
+            SetStatus(T("Ready"), false);
+        else if (CandidatesGrid.SelectedItem is PatchCandidateItem sel)
+            UpdatePreviewsForItem(sel);
+    }
+
+    private void HelpBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var win = new Window
+        {
+            Title = T("HelpTitle"),
+            Owner = this,
+            Width = 640,
+            Height = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(0x07, 0x0A, 0x10)),
+            Foreground = WhiteBrush,
+            ResizeMode = ResizeMode.CanResize
+        };
+
+        var root = new Grid { Margin = new Thickness(16) };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var tb = new TextBox
+        {
+            Text = T("HelpBody"),
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x13, 0x20)),
+            Foreground = WhiteBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
+            FontSize = 13.5,
+            Padding = new Thickness(12)
+        };
+        Grid.SetRow(tb, 0);
+        root.Children.Add(tb);
+
+        var okBtn = new Button
+        {
+            Content = "OK",
+            Width = 100,
+            Margin = new Thickness(0, 12, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
+            Foreground = WhiteBrush,
+            Padding = new Thickness(12, 6, 12, 6)
+        };
+        okBtn.Click += (_, _) => win.Close();
+        Grid.SetRow(okBtn, 1);
+        root.Children.Add(okBtn);
+
+        win.Content = root;
+        win.ShowDialog();
+    }
+
+    private void ExpandListBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _isListExpanded = !_isListExpanded;
+        if (_isListExpanded)
+        {
+            FoldersPanel.Visibility = Visibility.Collapsed;
+            PreviewPanel.Visibility = Visibility.Collapsed;
+            PreviewRow.Height = new GridLength(0);
+            ExpandListBtn.Content = T("CollapseList");
+        }
+        else
+        {
+            FoldersPanel.Visibility = Visibility.Visible;
+            PreviewPanel.Visibility = Visibility.Visible;
+            PreviewRow.Height = new GridLength(185);
+            ExpandListBtn.Content = T("ExpandList");
+        }
+    }
 
     private string? FindAnimStanceIniForRead()
     {
@@ -374,63 +609,6 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (SubtitleText == null) return;
-        if (LanguageCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag is string code)
-            ApplyLanguage(code);
-    }
-
-    private void ApplyLanguage(string langCode)
-    {
-        _lang = langCode;
-        SubtitleText.Text = T("Subtitle");
-        HotkeyLabel.Text = T("Hotkey");
-        LanguageLabel.Text = T("Language");
-        SourceLabel.Text = T("SourceLabel");
-        BrowseFolderBtn.Content = T("BrowseFolder");
-        BrowseFileBtn.Content = T("BrowseFile");
-        OutputLabel.Text = T("OutputLabel");
-        BrowseOutputBtn.Content = T("BrowseOutput");
-        BaseModLabel.Text = T("BaseModLabel");
-        RefreshSlotsBtn.Content = T("RefreshSlots");
-        DetectedHeaderText.Text = T("DetectedHeader");
-        IncludeSpecificWeaponsCheckBox.Content = T("IncludeSpecific");
-        ColApply.Header = T("ColApply");
-        ColMod.Header = T("ColMod");
-        ColTarget.Header = T("ColTarget");
-        ColCombo.Header = T("ColCombo");
-        ColCategory.Header = T("ColCategory");
-        ColMenuName.Header = T("ColMenuName");
-        ColStatus.Header = T("ColStatus");
-        EditNameLabel.Text = T("EditName");
-        ApplyNameBtn.Content = T("ApplyName");
-        RemoveSelectedBtn.Content = T("RemoveSelected");
-        ClearListBtn.Content = T("ClearList");
-        PackPreviewHeader.Text = T("PackPreview");
-        FragmentPreviewHeader.Text = T("FragmentPreview");
-        ScanBtn.Content = T("ScanBtn");
-        ApplyBtn.Content = T("ApplyBtn");
-
-        SlotsSummaryText.Text = T("SlotsSummary", _registry.FreeSlotCount, SlotPool.DefaultSlotCount, _registry.NextPackNumber);
-
-        foreach (var item in _allCandidates)
-        {
-            item.StatusLabel = item.StatusKey switch
-            {
-                "patched" => T("StatusPatched", item.ExistingEffectId ?? 0),
-                "specific" => T("StatusSpecific"),
-                "attention" => T("StatusAttention", item.AttentionReason),
-                _ => T("StatusReady")
-            };
-        }
-
-        if (_allCandidates.Count == 0)
-            SetStatus(T("Ready"), false);
-        else if (CandidatesGrid.SelectedItem is PatchCandidateItem sel)
-            UpdatePreviewsForItem(sel);
-    }
-
     private void SetStatus(string text, bool isAlert)
     {
         StatusText.Text = text;
@@ -490,7 +668,12 @@ public partial class MainWindow : Window
     private void RefreshRegistry_Click(object sender, RoutedEventArgs e)
     {
         RefreshRegistryState();
-        SetStatus(T("SlotsRefreshed", _registry.FreeSlotCount, SlotPool.DefaultSlotCount), _registry.FreeSlotCount == 0);
+        bool installed = ModManagerLocator.IsAnimStanceModDir(BaseModDirBox.Text.Trim(), _registry.PluginName);
+        BaseModDirBox.BorderBrush = installed ? BlueBorderBrush : RedAlertBrush;
+        if (!installed)
+            SetStatus(T("ModNotFoundWarn"), true);
+        else
+            SetStatus(T("SlotsRefreshed", _registry.FreeSlotCount, SlotPool.DefaultSlotCount), _registry.FreeSlotCount == 0);
     }
 
     private void FilterOption_Changed(object sender, RoutedEventArgs e)
@@ -539,7 +722,7 @@ public partial class MainWindow : Window
             string? animsDir = FindSubDirCaseInsensitive(baseDir, "meshes", "actors", "character", "animations");
             if (animsDir == null) continue;
 
-            // 1) DAR _CustomConditions subfolders (grouped by weapon/combination)
+            // 1) DAR _CustomConditions subfolders
             string? darCustom = FindSubDirCaseInsensitive(animsDir, "DynamicAnimationReplacer", "_CustomConditions");
             if (darCustom != null)
             {
@@ -583,7 +766,6 @@ public partial class MainWindow : Window
                     bool allPatched = items.All(i => i.ExistingEff != 0);
                     uint? existingEff = allPatched ? primary.ExistingEff : null;
 
-                    // Pre-check patchability for red attention highlighting
                     string attentionReason = string.Empty;
                     bool needsAttention = false;
                     uint testEff = existingEff ?? SlotPool.SlotEffect(PeekNextSlot());
@@ -628,7 +810,7 @@ public partial class MainWindow : Window
 
                     _allCandidates.Add(new PatchCandidateItem
                     {
-                        Selected = !allPatched && !primary.Cls.IsSpecificWeapon && statusKey != "attention",
+                        Selected = false, // Nothing comes pre-selected
                         ModName = modName,
                         ModRoot = modRoot,
                         BaseDir = baseDir,
@@ -650,7 +832,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            // 2) OAR packs (groups directional/variant subfolders belonging to the same OAR pack folder)
+            // 2) OAR packs
             string? oarDir = FindSubDirCaseInsensitive(animsDir, "OpenAnimationReplacer");
             if (oarDir != null)
             {
@@ -660,7 +842,6 @@ public partial class MainWindow : Window
                     string oarDisplayPackName = ReadOarPackDisplayName(packFolder, packFolderName);
 
                     var subJsonFiles = new List<string>();
-                    // Also check root packFolder if it directly contains .hkx + config.json
                     if (Directory.GetFiles(packFolder, "*.hkx").Length > 0)
                     {
                         string rootUser = Path.Combine(packFolder, "user.json");
@@ -772,7 +953,7 @@ public partial class MainWindow : Window
 
                         _allCandidates.Add(new PatchCandidateItem
                         {
-                            Selected = !allPatched && !primary.Cls.IsSpecificWeapon && statusKey != "attention",
+                            Selected = false, // Nothing comes pre-selected
                             ModName = modName,
                             ModRoot = modRoot,
                             BaseDir = baseDir,
@@ -803,6 +984,33 @@ public partial class MainWindow : Window
 
         if (_allCandidates.Count > 0)
             CandidatesGrid.SelectedIndex = 0;
+    }
+
+    private void CandidatesGrid_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isEditingCell) return;
+
+        if (e.Key == Key.Space)
+        {
+            var highlighted = CandidatesGrid.SelectedItems.Cast<PatchCandidateItem>().ToList();
+            if (highlighted.Count > 0)
+            {
+                bool targetState = !highlighted.All(i => i.Selected);
+                foreach (var it in highlighted)
+                    it.Selected = targetState;
+            }
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Delete || e.Key == Key.Back)
+        {
+            RemoveSelectedItems_Click(sender, e);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
+        {
+            ApplySelected_Click(sender, e);
+            e.Handled = true;
+        }
     }
 
     private bool AreAllPathsAlreadyRegistered(string baseDir, IReadOnlyList<string> filePaths)
@@ -842,8 +1050,14 @@ public partial class MainWindow : Window
         UpdatePreviewsForItem(item);
     }
 
+    private void CandidatesGrid_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
+    {
+        _isEditingCell = true;
+    }
+
     private void CandidatesGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
     {
+        _isEditingCell = false;
         if (e.Row.Item is PatchCandidateItem item && e.EditingElement is TextBox tb)
         {
             item.MenuName = tb.Text;
@@ -935,7 +1149,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(item.AttentionReason))
             headerNote = T("AttentionHeader", item.AttentionReason) + headerNote;
 
-        PatchPreviewBox.Foreground = (!patched.Ok || item.NeedsAttention) ? RedAlertBrush : WhiteBrush;
+        PatchPreviewBox.Foreground = (!patched.Ok || item.NeedsAttention) ? RedAlertBrush : (item.AppliedJustNow ? GreenOkBrush : WhiteBrush);
         PatchPreviewBox.Text = headerNote + (patched.Ok ? patched.Text : $"{T("RefusedPrefix", patched.Note)}\n\n{raw}");
 
         int previewSlot = Math.Max(1, SlotPool.SlotFromEffect(previewEffect));
@@ -943,12 +1157,14 @@ public partial class MainWindow : Window
         string catLabel = WeaponTables.CategoryLabels.TryGetValue(item.CategoryId, out var lbl) ? lbl : item.CategoryId;
         int packNum = _registry.NextPackNumber;
 
+        int catExisting = _registry.Styles.Count(s => string.Equals(s.CategoryId, item.CategoryId, StringComparison.OrdinalIgnoreCase));
+        int styleIdx = catExisting + 1;
+
         FragmentPreviewBox.Text =
             $"; pack{packNum:D3}-{ModAnalyzer.Slug(item.MenuName)}.ini\n" +
             $"[Category.{item.CategoryId}]\n" +
             $"Label={catLabel}\n" +
-            $"Style1=Default|0\n" +
-            $"Style{previewSlot}={packNum}. {item.MenuName}|0x{spellId:X}\n";
+            $"Style{styleIdx}={packNum}. {item.MenuName}|0x{spellId:X}\n";
     }
 
     private void ApplySelected_Click(object sender, RoutedEventArgs e)
@@ -1032,6 +1248,11 @@ public partial class MainWindow : Window
                     patchedRelativePaths: patchedRelPaths,
                     existingStylesInCategory: catExistingCount);
 
+                item.AppliedJustNow = true;
+                item.Selected = false;
+                item.StatusKey = "applied";
+                item.StatusLabel = T("StatusApplied");
+
                 catCounts[item.CategoryId] = catExistingCount + 1;
                 packNumber++;
                 appliedCount++;
@@ -1039,6 +1260,7 @@ public partial class MainWindow : Window
 
             RefreshRegistryState();
             SetStatus(T("ApplyDoneStatus", appliedCount, outRoot), false);
+            StatusText.Foreground = GreenOkBrush;
             MessageBox.Show(this, T("ApplyDoneMsg", appliedCount, outRoot),
                 "AnimStance Patcher", MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -1129,14 +1351,7 @@ public partial class MainWindow : Window
             return true;
 
         string baseDir = ResolveBaseDataDir(fullFolder);
-        if (!string.IsNullOrWhiteSpace(pluginName) && File.Exists(Path.Combine(baseDir, pluginName)))
-            return true;
-        if (File.Exists(Path.Combine(baseDir, "SKSE", "Plugins", "AnimStance.dll")) ||
-            File.Exists(Path.Combine(baseDir, "SKSE", "Plugins", "AnimStance.ini")) ||
-            Directory.Exists(Path.Combine(baseDir, "SKSE", "Plugins", "AnimStance.d")))
-            return true;
-
-        return false;
+        return ModManagerLocator.IsAnimStanceModDir(baseDir, pluginName);
     }
 
     private static string AscendToModRoot(string startDir)
