@@ -156,15 +156,27 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     b.rect(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, closeHot ? 0xE0803030 : kRow);
     b.frame(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, 1.5f * s, closeHot ? kRed : kPanelEdge);
     b.text(L.closeBtn.x + (L.closeBtn.w - b.measure("X", 20 * s)) * .5f, L.closeBtn.y + 5 * s, 20 * s, kText, "X");
-    // categories
+    auto draw_scrollbar = [&](const as::Rect& sb, int total, int vis, int scroll) {
+        if (total <= vis || vis <= 0) return;
+        b.rect(sb.x, sb.y, sb.w, sb.h, 0x601E2733);
+        const float frac = (float)vis / (float)total;
+        const float thumbH = std::max(24.f * s, sb.h * frac);
+        const float maxScroll = (float)std::max(1, total - vis);
+        const float thumbY = sb.y + (sb.h - thumbH) * ((float)scroll / maxScroll);
+        b.rect(sb.x + 1.f * s, thumbY, sb.w - 2.f * s, thumbH, with_alpha(kGold, 0xD0));
+    };
+
+    // categories (scrolled)
     b.text(L.catList.x + 4 * s, L.catList.y - 24 * s, 14 * s, kDim, "WEAPON");
     for (size_t i = 0; i < L.catRows.size(); ++i) {
+        const int idx = L.catScroll + (int)i;
+        if (idx < 0 || idx >= (int)cfg.categories.size()) break;
         const as::Rect& r = L.catRows[i];
-        const bool sel = (int)i == m.nav.cat, hot = m.hover.kind == as::HitKind::Category && m.hover.index == (int)i;
+        const bool sel = idx == m.nav.cat, hot = m.hover.kind == as::HitKind::Category && m.hover.index == idx;
         b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
         if (sel) b.rect(r.x, r.y, 4 * s, r.h, kGold);
-        const std::string& label = cfg.categories[i].label;
-        const bool inHand = (int)i == m.equippedCat;
+        const std::string& label = cfg.categories[idx].label;
+        const bool inHand = idx == m.equippedCat;
         const float tagW = inHand ? b.measure("IN HAND", 12 * s) + 16 * s : 0.f;
         b.text(r.x + 16 * s, r.y + 9 * s, 21 * s, sel ? kText : 0xFFCBC6B8, label, r.w - 28 * s - tagW);
         if (inHand) {
@@ -172,24 +184,29 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
             b.text(r.x + r.w - tagW, r.y + 15 * s, 12 * s, 0xFFFFFFFF, "IN HAND");
         }
     }
-    // styles of the selected category
+    draw_scrollbar(L.catScrollBar, L.catTotal, L.catVisible, L.catScroll);
+
+    // styles of the selected category (scrolled)
     const as::Category& cat = cfg.categories[std::max(0, std::min(m.nav.cat, (int)cfg.categories.size() - 1))];
-    const bool stateKnown = m.nativesOk && m.pluginLoaded;                       // otherwise nothing can be called ACTIVE
+    const bool stateKnown = m.nativesOk && m.pluginLoaded;
     const int cur = (m.nav.cat < (int)m.current.size()) ? m.current[m.nav.cat] : 0;
     b.text(L.styleList.x + 4 * s, L.styleList.y - 24 * s, 14 * s, kDim, "STYLE");
     for (size_t i = 0; i < L.styleRows.size(); ++i) {
+        const int idx = L.styleScroll + (int)i;
+        if (idx < 0 || idx >= (int)cat.styles.size()) break;
         const as::Rect& r = L.styleRows[i];
-        const bool sel = (int)i == m.nav.style, hot = m.hover.kind == as::HitKind::Style && m.hover.index == (int)i, active = stateKnown && (int)i == cur;
+        const bool sel = idx == m.nav.style, hot = m.hover.kind == as::HitKind::Style && m.hover.index == idx, active = stateKnown && idx == cur;
         b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
         if (sel) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
         const float cx = r.x + 28 * s, cy = r.y + r.h * .5f, rad = 9 * s;
-        b.rect(cx - rad, cy - rad, 2 * rad, 2 * rad, active ? kGold : 0xFF4A5666);          // radio: square ring, filled when active
+        b.rect(cx - rad, cy - rad, 2 * rad, 2 * rad, active ? kGold : 0xFF4A5666);
         b.rect(cx - rad + 3 * s, cy - rad + 3 * s, 2 * rad - 6 * s, 2 * rad - 6 * s, active ? 0xFF2A2210 : kRow);
         if (active) b.rect(cx - rad + 6 * s, cy - rad + 6 * s, 2 * rad - 12 * s, 2 * rad - 12 * s, kGold);
         const float tagW = active ? b.measure("ACTIVE", 13 * s) + 6 * s : 0.f;
-        b.text(r.x + 54 * s, r.y + 9 * s, 22 * s, active ? kText : 0xFFCBC6B8, cat.styles[i].name, r.w - 70 * s - tagW);
+        b.text(r.x + 54 * s, r.y + 9 * s, 22 * s, active ? kText : 0xFFCBC6B8, cat.styles[idx].name, r.w - 70 * s - tagW);
         if (active) b.text(r.x + r.w - tagW - 14 * s, r.y + 14 * s, 13 * s, kGreen, "ACTIVE");
     }
+    draw_scrollbar(L.styleScrollBar, L.styleTotal, L.styleVisible, L.styleScroll);
     // footer
     DWORD sc = kDim;
     switch (m.statusKind) { case StatusKind::Ok: sc = kGreen; break; case StatusKind::Error: sc = kRed; break; case StatusKind::Pending: sc = kBlue; break; default: break; }
@@ -199,7 +216,10 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     DWORD stc = (!m.nativesOk || !m.pluginLoaded) ? kRed : sc;
     b.rect(L.footer.x, L.footer.y, L.footer.w, 1.5f * s, with_alpha(kPanelEdge, 0x90));
     b.text(L.footer.x + 4 * s, L.footer.y + 10 * s, 18 * s, stc, status, L.footer.w - 8 * s);
-    b.text(L.footer.x + 4 * s, L.footer.y + 38 * s, 15 * s, kDim, "Click a style, or Up/Down + Enter   |   Left/Right: weapon   |   Esc: close", L.footer.w - 8 * s);
+    b.text(L.footer.x + 4 * s, L.footer.y + 38 * s, 15 * s, kDim, "Click/Wheel: select & scroll   |   Drag title/corner: move/resize   |   Esc: close", L.footer.w - 8 * s);
+    // resize grip
+    const DWORD gripCol = (m.hover.kind == as::HitKind::ResizeGrip) ? kGold : with_alpha(kPanelEdge, 0xB0);
+    b.tri(L.resizeGrip.x + L.resizeGrip.w - 2 * s, L.resizeGrip.y + 4 * s, L.resizeGrip.x + 4 * s, L.resizeGrip.y + L.resizeGrip.h - 2 * s, L.resizeGrip.x + L.resizeGrip.w - 2 * s, L.resizeGrip.y + L.resizeGrip.h - 2 * s, gripCol);
     b.text(L.footer.x + 4 * s, L.footer.y + 58 * s, 14 * s, kDim, "If a change does not show, sheathe and draw the weapon again.", L.footer.w - 8 * s);
     // pointer (only when the OS cursor is hidden)
     if (m.drawPointer && m.pointerX >= 0) {

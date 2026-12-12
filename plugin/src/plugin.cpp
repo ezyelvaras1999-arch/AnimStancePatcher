@@ -34,6 +34,9 @@ as::Nav          g_nav;
 as::Hit          g_hover;
 float            g_px = -1.f, g_py = -1.f;
 int              g_w = 0, g_h = 0;                   // last back-buffer size
+float            g_panelX = -1.f, g_panelY = -1.f, g_panelW = -1.f, g_panelH = -1.f;
+int              g_dragMode = 0;                     // 0=none, 1=move, 2=resize
+float            g_dragStartX = 0.f, g_dragStartY = 0.f, g_dragOrigX = 0.f, g_dragOrigY = 0.f, g_dragOrigW = 0.f, g_dragOrigH = 0.f;
 std::string      g_status;
 ui::StatusKind   g_statusKind = ui::StatusKind::Info;
 DWORD            g_verifyAt = 0;
@@ -95,6 +98,11 @@ std::vector<int> current_styles(const game::Snapshot& s) {
 }
 int equipped_category(const game::Snapshot& s) {
     if (s.weaponType == -1) return -1;                  // player not read yet: do not guess
+    const char* exact = as::category_for_equipped(s.weaponType, s.leftHand, s.rightKeyword, s.leftKeyword);
+    if (exact && *exact) {
+        int idx = as::find_category(g_cfg, exact);
+        if (idx >= 0) return idx;
+    }
     return as::find_category(g_cfg, as::category_for_weapon_type(s.weaponType));
 }
 std::vector<int> style_counts() {
@@ -107,7 +115,8 @@ as::Layout current_layout() {
     const int cat = std::max(0, std::min(g_nav.cat, cats - 1));
     int maxStyles = 0;
     for (const as::Category& c : g_cfg.categories) maxStyles = std::max(maxStyles, (int)c.styles.size());
-    return as::make_layout((float)g_w, (float)g_h, cats, cats ? (int)g_cfg.categories[cat].styles.size() : 0, maxStyles);
+    return as::make_layout((float)g_w, (float)g_h, cats, cats ? (int)g_cfg.categories[cat].styles.size() : 0, maxStyles,
+                           g_nav.catScroll, g_nav.styleScroll, g_panelX, g_panelY, g_panelW, g_panelH);
 }
 
 void set_status(const std::string& s, ui::StatusKind k) { g_status = s; g_statusKind = k; }
@@ -120,6 +129,14 @@ void open_menu() {
     const int eq = equipped_category(s);
     g_nav.cat = eq >= 0 ? eq : 0;
     g_nav.style = g_nav.cat < (int)cur.size() ? cur[g_nav.cat] : 0;
+    const as::Layout lay = current_layout();
+    const int vis = std::max(1, lay.styleVisible);
+    g_nav.catScroll = std::max(0, std::min(g_nav.cat - vis + 1, std::max(0, (int)g_cfg.categories.size() - vis)));
+    if (g_nav.cat < g_nav.catScroll) g_nav.catScroll = g_nav.cat;
+    const int sc = g_nav.cat < (int)g_cfg.categories.size() ? (int)g_cfg.categories[g_nav.cat].styles.size() : 0;
+    g_nav.styleScroll = std::max(0, std::min(g_nav.style - vis + 1, std::max(0, sc - vis)));
+    if (g_nav.style < g_nav.styleScroll) g_nav.styleScroll = g_nav.style;
+    g_dragMode = 0;
     g_hover = as::Hit();
     g_px = g_py = -1.f;
     g_drawFailStreak = 0;
@@ -147,7 +164,9 @@ void choose(int cat, int style) {
 
 void on_key(as::Key key) {
     UiLock l;
-    const as::Action a = as::apply_key(g_nav, key, style_counts());
+    const as::Layout lay = current_layout();
+    const int vis = std::max(1, lay.styleVisible);
+    const as::Action a = as::apply_key(g_nav, key, style_counts(), vis);
     if (a.kind == as::ActionKind::Close) close_menu();
     else if (a.kind == as::ActionKind::Apply) choose(a.cat, a.style);
 }
@@ -160,6 +179,10 @@ void handle_event(const InputEvent* e) {
     if (e->type != kEvent_Button || (e->device != kDevice_Keyboard && e->device != kDevice_Gamepad)) return;
     const ButtonEvent* b = (const ButtonEvent*)e;
     if (!game::readable(b, sizeof(ButtonEvent)) || b->value == 0.f || b->duration != 0.f) return;   // a fresh press only
+    if (e->device == kDevice_Keyboard && g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) {
+        close_menu();
+        return;
+    }
     as::Key k;
     const bool mapped = e->device == kDevice_Keyboard ? as::key_from_dik(b->scan, k) : as::key_from_pad(b->scan, k);
     if (mapped) on_key(k);
@@ -267,7 +290,8 @@ KHAOS_ABI bool KHAOS_Query(KHAOS_PluginInfo* info) {
     info->apiVersion = KHAOS_API_VERSION; info->structSize = sizeof(KHAOS_PluginInfo); info->flags = 0;
     info->pluginId = "animstance.le"; info->displayName = "AnimStance LE";
     info->category = "Animation"; info->dllName = "AnimStance.dll";
-    info->originalHotkey = "None";
+    static char hkBuf[16]; if (g_cfg.hotkeyScan > 0) std::snprintf(hkBuf, sizeof hkBuf, "DIK_%d", g_cfg.hotkeyScan); else std::snprintf(hkBuf, sizeof hkBuf, "None");
+    info->originalHotkey = hkBuf;
     info->description = "Choose which animation style (OAR/DAR pack) plays for each weapon type";
     return true;
 }
@@ -320,21 +344,70 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
 
 KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, intptr_t lp) {
     if (!g_open || !g_cfgOk) return false;
-    if (msg == 0x0008 /*WM_KILLFOCUS*/ || (msg == 0x001C /*WM_ACTIVATEAPP*/ && wp == 0)) { close_menu(); return false; }
+    if (msg == 0x0008 /*WM_KILLFOCUS*/ || (msg == 0x001C /*WM_ACTIVATEAPP*/ && wp == 0)) { g_dragMode = 0; close_menu(); return false; }
     if (msg < 0x0200 || msg > 0x020E) return false;                         // not a mouse message
+    UiLock l;
+    RECT rc; float sx = 1.f, sy = 1.f;
+    if (hwnd && GetClientRect((HWND)hwnd, &rc) && rc.right > 0 && rc.bottom > 0 && g_w > 0) { sx = (float)g_w / rc.right; sy = (float)g_h / rc.bottom; }
+    if (msg == 0x020A /*WM_MOUSEWHEEL*/ && g_w > 0) {
+        const int delta = (int16_t)((wp >> 16) & 0xFFFF);
+        const int step = delta > 0 ? -1 : 1;
+        const as::Layout layout = current_layout();
+        if (layout.catList.contains(g_px, g_py)) {
+            const int maxC = std::max(0, (int)g_cfg.categories.size() - layout.catVisible);
+            g_nav.catScroll = std::max(0, std::min(maxC, g_nav.catScroll + step));
+        } else {
+            const int curCat = std::max(0, std::min(g_nav.cat, (int)g_cfg.categories.size() - 1));
+            const int totalS = g_cfg.categories.empty() ? 0 : (int)g_cfg.categories[curCat].styles.size();
+            const int maxS = std::max(0, totalS - layout.styleVisible);
+            g_nav.styleScroll = std::max(0, std::min(maxS, g_nav.styleScroll + step));
+        }
+        return true;
+    }
+    if (msg == 0x0202 /*WM_LBUTTONUP*/) {
+        g_dragMode = 0;
+        return true;
+    }
     if (msg == 0x0200 || msg == 0x0201) {
-        UiLock l;
-        RECT rc; float sx = 1.f, sy = 1.f;
-        if (hwnd && GetClientRect((HWND)hwnd, &rc) && rc.right > 0 && rc.bottom > 0 && g_w > 0) { sx = (float)g_w / rc.right; sy = (float)g_h / rc.bottom; }
         g_px = (float)(int16_t)(lp & 0xFFFF) * sx;
         g_py = (float)(int16_t)((lp >> 16) & 0xFFFF) * sy;
         if (g_w > 0) {
+            if (msg == 0x0200 && g_dragMode == 1) {
+                const float dx = g_px - g_dragStartX, dy = g_py - g_dragStartY;
+                g_panelX = std::max(0.f, std::min((float)g_w - g_dragOrigW, g_dragOrigX + dx));
+                g_panelY = std::max(0.f, std::min((float)g_h - g_dragOrigH, g_dragOrigY + dy));
+                return true;
+            }
+            if (msg == 0x0200 && g_dragMode == 2) {
+                const float dx = g_px - g_dragStartX, dy = g_py - g_dragStartY;
+                const as::Layout curL = current_layout();
+                const float s = curL.scale;
+                g_panelW = std::max(600.f * s, std::min((float)g_w - g_dragOrigX, g_dragOrigW + dx));
+                g_panelH = std::max(380.f * s, std::min((float)g_h - g_dragOrigY, g_dragOrigH + dy));
+                return true;
+            }
             const as::Layout layout = current_layout();
             g_hover = as::hit_test(layout, g_px, g_py);
             if (msg == 0x0201) {
-                if (g_hover.kind == as::HitKind::Close) close_menu();
-                else if (g_hover.kind == as::HitKind::Category) { g_nav.cat = g_hover.index; g_nav.style = 0; }
-                else if (g_hover.kind == as::HitKind::Style) { g_nav.style = g_hover.index; choose(g_nav.cat, g_nav.style); }
+                if (g_hover.kind == as::HitKind::Close) {
+                    close_menu();
+                } else if (g_hover.kind == as::HitKind::HeaderDrag) {
+                    g_dragMode = 1;
+                    g_dragStartX = g_px; g_dragStartY = g_py;
+                    g_dragOrigX = layout.panel.x; g_dragOrigY = layout.panel.y;
+                    g_dragOrigW = layout.panel.w; g_dragOrigH = layout.panel.h;
+                    if (g_panelX < 0.f) { g_panelX = layout.panel.x; g_panelY = layout.panel.y; g_panelW = layout.panel.w; g_panelH = layout.panel.h; }
+                } else if (g_hover.kind == as::HitKind::ResizeGrip) {
+                    g_dragMode = 2;
+                    g_dragStartX = g_px; g_dragStartY = g_py;
+                    g_dragOrigX = layout.panel.x; g_dragOrigY = layout.panel.y;
+                    g_dragOrigW = layout.panel.w; g_dragOrigH = layout.panel.h;
+                    if (g_panelX < 0.f) { g_panelX = layout.panel.x; g_panelY = layout.panel.y; g_panelW = layout.panel.w; g_panelH = layout.panel.h; }
+                } else if (g_hover.kind == as::HitKind::Category) {
+                    g_nav.cat = g_hover.index; g_nav.style = 0; g_nav.styleScroll = 0;
+                } else if (g_hover.kind == as::HitKind::Style) {
+                    g_nav.style = g_hover.index; choose(g_nav.cat, g_nav.style);
+                }
             }
         }
     }

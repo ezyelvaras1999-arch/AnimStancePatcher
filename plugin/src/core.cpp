@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <map>
 
 namespace as {
@@ -161,15 +162,38 @@ Hotkey=0
 }
 
 const std::vector<std::string>& known_category_ids() {
-    static const std::vector<std::string> v = { "Unarmed", "OneHandSword", "Dagger", "OneHandAxe", "OneHandMace", "TwoHandSword", "TwoHandAxe", "Bow", "Staff", "Crossbow" };
+    static const std::vector<std::string> v = {
+        "Unarmed",
+        "OneHandSword", "DualSword", "SwordShield", "SwordMagic",
+        "Dagger", "DualDagger", "DaggerShield", "DaggerMagic",
+        "OneHandAxe", "DualAxe", "AxeShield", "AxeMagic",
+        "OneHandMace", "DualMace", "MaceShield", "MaceMagic",
+        "TwoHandSword", "TwoHandAxe", "TwoHandWarhammer",
+        "Bow", "Staff", "Crossbow",
+        "AARapier", "AADualRapier", "AAPike", "AAHalberd", "AAQtrStaff", "AAClaw"
+    };
     return v;
 }
 
 std::string category_label(const std::string& id) {
     static const char* names[][2] = {
-        { "Unarmed", "Unarmed" }, { "OneHandSword", "One-handed sword" }, { "Dagger", "Dagger" }, { "OneHandAxe", "One-handed axe" },
-        { "OneHandMace", "One-handed mace" }, { "TwoHandSword", "Two-handed sword" }, { "TwoHandAxe", "Battleaxe / warhammer" },
-        { "Bow", "Bow" }, { "Staff", "Staff" }, { "Crossbow", "Crossbow" } };
+        { "Unarmed", "Unarmed" },
+        { "OneHandSword", "Sword 1H" }, { "DualSword", "Dual Sword" },
+        { "SwordShield", "Sword + Shield" }, { "SwordMagic", "Sword + Magic" },
+        { "Dagger", "Dagger 1H" }, { "DualDagger", "Dual Dagger" },
+        { "DaggerShield", "Dagger + Shield" }, { "DaggerMagic", "Dagger + Magic" },
+        { "OneHandAxe", "Axe 1H" }, { "DualAxe", "Dual Axe" },
+        { "AxeShield", "Axe + Shield" }, { "AxeMagic", "Axe + Magic" },
+        { "OneHandMace", "Mace 1H" }, { "DualMace", "Dual Mace" },
+        { "MaceShield", "Mace + Shield" }, { "MaceMagic", "Mace + Magic" },
+        { "TwoHandSword", "Greatsword 2H" },
+        { "TwoHandAxe", "Battleaxe 2H" },
+        { "TwoHandWarhammer", "Warhammer 2H" },
+        { "Bow", "Bow" }, { "Staff", "Staff" }, { "Crossbow", "Crossbow" },
+        { "AARapier", "AA Rapier 1H" }, { "AADualRapier", "AA Dual Rapier" },
+        { "AAPike", "AA Spear / Pike" }, { "AAHalberd", "AA Halberd" },
+        { "AAQtrStaff", "AA Quarterstaff" }, { "AAClaw", "AA Claws" }
+    };
     for (auto& n : names) if (iequals(id, n[0])) return n[1];
     return id;
 }
@@ -209,13 +233,79 @@ const char* category_for_oar_type(int t) {
         case 7: return "Bow";
         case 8: return "Staff";
         case 9: return "Crossbow";
-        case 10: return "TwoHandAxe";      // warhammer: the game gives it the same weapon type as the battleaxe
+        case 10: return "TwoHandWarhammer"; // warhammer
         default: return "";
     }
 }
 const char* category_for_dar_type(int t) {
     if (t >= 0 && t <= 8) return category_for_weapon_type(t);
     return "";
+}
+
+WeaponKeywordKind keyword_from_name(const char* name) {
+    if (!name || !*name) return WeaponKeywordKind::None;
+    std::string s(name);
+    if (iequals(s, "WeapTypeWarhammer")) return WeaponKeywordKind::Warhammer;
+    if (iequals(s, "WeapTypeBattleaxe")) return WeaponKeywordKind::Battleaxe;
+    if (iequals(s, "WeapTypeRapier"))    return WeaponKeywordKind::Rapier;
+    if (iequals(s, "WeapTypePike"))      return WeaponKeywordKind::Pike;
+    if (iequals(s, "WeapTypeSpear"))     return WeaponKeywordKind::Spear;
+    if (iequals(s, "WeapTypeHalberd"))   return WeaponKeywordKind::Halberd;
+    if (iequals(s, "WeapTypeQtrStaff"))  return WeaponKeywordKind::QtrStaff;
+    if (iequals(s, "WeapTypeClaw"))      return WeaponKeywordKind::Claw;
+    return WeaponKeywordKind::None;
+}
+
+const char* category_for_equipped(int t, LeftHandKind leftKind, WeaponKeywordKind rightKw, WeaponKeywordKind leftKw) {
+    if (t == kHandHoldsOther) return "";
+    // Animated Armoury keywords take precedence over vanilla weaponType
+    switch (rightKw) {
+        case WeaponKeywordKind::Rapier:
+            return (leftKind == LeftHandKind::Weapon || leftKw == WeaponKeywordKind::Rapier) ? "AADualRapier" : "AARapier";
+        case WeaponKeywordKind::Pike:
+        case WeaponKeywordKind::Spear:
+            return "AAPike";
+        case WeaponKeywordKind::Halberd:
+            return "AAHalberd";
+        case WeaponKeywordKind::QtrStaff:
+            return "AAQtrStaff";
+        case WeaponKeywordKind::Claw:
+            return "AAClaw";
+        case WeaponKeywordKind::Warhammer:
+            return "TwoHandWarhammer";
+        case WeaponKeywordKind::Battleaxe:
+            return "TwoHandAxe";
+        default:
+            break;
+    }
+
+    if (t == 10) return "TwoHandWarhammer";
+    if (t >= 11 && t <= 19) t -= 10;
+
+    switch (t) {
+        case 1:
+            if (leftKind == LeftHandKind::Weapon) return "DualSword";
+            if (leftKind == LeftHandKind::Shield) return "SwordShield";
+            if (leftKind == LeftHandKind::Magic)  return "SwordMagic";
+            return "OneHandSword";
+        case 2:
+            if (leftKind == LeftHandKind::Weapon) return "DualDagger";
+            if (leftKind == LeftHandKind::Shield) return "DaggerShield";
+            if (leftKind == LeftHandKind::Magic)  return "DaggerMagic";
+            return "Dagger";
+        case 3:
+            if (leftKind == LeftHandKind::Weapon) return "DualAxe";
+            if (leftKind == LeftHandKind::Shield) return "AxeShield";
+            if (leftKind == LeftHandKind::Magic)  return "AxeMagic";
+            return "OneHandAxe";
+        case 4:
+            if (leftKind == LeftHandKind::Weapon) return "DualMace";
+            if (leftKind == LeftHandKind::Shield) return "MaceShield";
+            if (leftKind == LeftHandKind::Magic)  return "MaceMagic";
+            return "OneHandMace";
+        default:
+            return category_for_weapon_type(t);
+    }
 }
 
 std::vector<Op> plan_switch(const Category& cat, int target, const std::vector<bool>& present) {
@@ -238,50 +328,102 @@ int detect_current(const Category& cat, const std::vector<bool>& present) {
     return 0;
 }
 
-Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRows) {
+Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRows,
+                   int catScroll, int styleScroll,
+                   float customX, float customY, float customW, float customH) {
     Layout l;
     float s = sh / 1080.f;
     if (s < 0.6f) s = 0.6f;
     if (s > 2.0f) s = 2.0f;
     l.scale = s;
-    const int rows = std::max(3, std::min(kMaxRows, std::max(sizeRows, std::max(catCount, styleCount))));
-    const float pw = 880.f * s, ph = (200.f + rows * 52.f) * s;
-    l.panel = { (sw - pw) * .5f, (sh - ph) * .5f, pw, ph };
-    const float px = l.panel.x, py = l.panel.y;
+
+    const int defaultRows = std::max(3, std::min(kMaxRows, std::max(sizeRows, std::max(catCount, styleCount))));
+    float pw = (customW > 0.f) ? customW : (880.f * s);
+    float ph = (customH > 0.f) ? customH : ((200.f + defaultRows * 52.f) * s);
+    pw = std::max(600.f * s, std::min(pw, sw - 16.f));
+    ph = std::max(380.f * s, std::min(ph, sh - 16.f));
+
+    float px = (customX >= 0.f) ? customX : ((sw - pw) * .5f);
+    float py = (customY >= 0.f) ? customY : ((sh - ph) * .5f);
+    px = std::max(0.f, std::min(px, std::max(0.f, sw - pw)));
+    py = std::max(0.f, std::min(py, std::max(0.f, sh - ph)));
+
+    l.panel = { px, py, pw, ph };
     l.header = { px, py, pw, 74.f * s };
     l.closeBtn = { px + pw - 50.f * s, py + 18.f * s, 34.f * s, 34.f * s };
+    l.resizeGrip = { px + pw - 26.f * s, py + ph - 26.f * s, 26.f * s, 26.f * s };
+
     const float listTop = py + 96.f * s;
-    l.catList = { px + 24.f * s, listTop, 310.f * s, rows * 52.f * s };
-    l.styleList = { px + 358.f * s, listTop, pw - 358.f * s - 24.f * s, rows * 52.f * s };
+    const float listH = std::max(52.f * s, ph - 200.f * s);
+    const int visRows = std::max(3, (int)std::floor(listH / (52.f * s)));
+
+    const float catW = std::min(320.f * s, pw * 0.36f);
+    const float styleX = px + 24.f * s + catW + 24.f * s;
+    const float styleW = std::max(180.f * s, px + pw - 24.f * s - styleX);
+
+    l.catList = { px + 24.f * s, listTop, catW, visRows * 52.f * s };
+    l.styleList = { styleX, listTop, styleW, visRows * 52.f * s };
     l.footer = { px + 24.f * s, py + ph - 92.f * s, pw - 48.f * s, 76.f * s };
-    int nc = std::min(catCount, kMaxRows), ns = std::min(styleCount, kMaxRows);
-    for (int i = 0; i < nc; ++i) l.catRows.push_back({ l.catList.x, l.catList.y + i * 52.f * s, l.catList.w, 46.f * s });
-    for (int i = 0; i < ns; ++i) l.styleRows.push_back({ l.styleList.x, l.styleList.y + i * 52.f * s, l.styleList.w, 46.f * s });
+
+    l.catTotal = catCount;
+    l.styleTotal = styleCount;
+    l.catVisible = visRows;
+    l.styleVisible = visRows;
+    l.catScroll = std::max(0, std::min(catScroll, std::max(0, catCount - visRows)));
+    l.styleScroll = std::max(0, std::min(styleScroll, std::max(0, styleCount - visRows)));
+
+    const float sbW = 8.f * s;
+    l.catScrollBar = { l.catList.x + l.catList.w - sbW, l.catList.y, sbW, l.catList.h };
+    l.styleScrollBar = { l.styleList.x + l.styleList.w - sbW, l.styleList.y, sbW, l.styleList.h };
+
+    const float catRowW = (catCount > visRows) ? (l.catList.w - sbW - 6.f * s) : l.catList.w;
+    const float styleRowW = (styleCount > visRows) ? (l.styleList.w - sbW - 6.f * s) : l.styleList.w;
+
+    const int nc = std::min(visRows, std::max(0, catCount - l.catScroll));
+    const int ns = std::min(visRows, std::max(0, styleCount - l.styleScroll));
+    for (int i = 0; i < nc; ++i)
+        l.catRows.push_back({ l.catList.x, l.catList.y + i * 52.f * s, catRowW, 46.f * s });
+    for (int i = 0; i < ns; ++i)
+        l.styleRows.push_back({ l.styleList.x, l.styleList.y + i * 52.f * s, styleRowW, 46.f * s });
     return l;
 }
 
 Hit hit_test(const Layout& l, float x, float y) {
     if (l.closeBtn.contains(x, y)) return { HitKind::Close, 0 };
-    for (size_t i = 0; i < l.catRows.size(); ++i) if (l.catRows[i].contains(x, y)) return { HitKind::Category, (int)i };
-    for (size_t i = 0; i < l.styleRows.size(); ++i) if (l.styleRows[i].contains(x, y)) return { HitKind::Style, (int)i };
+    if (l.resizeGrip.contains(x, y)) return { HitKind::ResizeGrip, 0 };
+    if (l.header.contains(x, y)) return { HitKind::HeaderDrag, 0 };
+    for (size_t i = 0; i < l.catRows.size(); ++i)
+        if (l.catRows[i].contains(x, y)) return { HitKind::Category, l.catScroll + (int)i };
+    for (size_t i = 0; i < l.styleRows.size(); ++i)
+        if (l.styleRows[i].contains(x, y)) return { HitKind::Style, l.styleScroll + (int)i };
     return {};
 }
 
-Action apply_key(Nav& nav, Key key, const std::vector<int>& counts) {
+Action apply_key(Nav& nav, Key key, const std::vector<int>& counts, int visibleRows) {
     Action a;
     const int nCat = (int)counts.size();
     if (nCat == 0) { if (key == Key::Escape) a.kind = ActionKind::Close; return a; }
+    visibleRows = std::max(1, visibleRows);
     nav.cat = std::max(0, std::min(nav.cat, nCat - 1));
-    int nStyle = std::min(counts[nav.cat], kMaxRows);
+    int nStyle = counts[nav.cat];
     nav.style = std::max(0, std::min(nav.style, std::max(0, nStyle - 1)));
     switch (key) {
         case Key::Up:    if (nav.style > 0) --nav.style; break;
         case Key::Down:  if (nav.style + 1 < nStyle) ++nav.style; break;
-        case Key::Left:  if (nav.cat > 0) { --nav.cat; nav.style = 0; } break;
-        case Key::Right: if (nav.cat + 1 < nCat) { ++nav.cat; nav.style = 0; } break;
+        case Key::Left:  if (nav.cat > 0) { --nav.cat; nav.style = 0; nav.styleScroll = 0; } break;
+        case Key::Right: if (nav.cat + 1 < nCat) { ++nav.cat; nav.style = 0; nav.styleScroll = 0; } break;
         case Key::Enter: a = { ActionKind::Apply, nav.cat, nav.style }; break;
         case Key::Escape: a.kind = ActionKind::Close; break;
     }
+    // Keep cursor visible inside scroll window
+    if (nav.cat < nav.catScroll) nav.catScroll = nav.cat;
+    if (nav.cat >= nav.catScroll + visibleRows) nav.catScroll = nav.cat - visibleRows + 1;
+    nav.catScroll = std::max(0, std::min(nav.catScroll, std::max(0, nCat - visibleRows)));
+
+    int curStyles = counts[nav.cat];
+    if (nav.style < nav.styleScroll) nav.styleScroll = nav.style;
+    if (nav.style >= nav.styleScroll + visibleRows) nav.styleScroll = nav.style - visibleRows + 1;
+    nav.styleScroll = std::max(0, std::min(nav.styleScroll, std::max(0, curStyles - visibleRows)));
     return a;
 }
 

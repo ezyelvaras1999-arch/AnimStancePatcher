@@ -63,7 +63,17 @@ int main() {
 
     // ---- OAR / DAR weapon numbers are their own enums, not the game's weapon type
     CHECK(std::string(category_for_oar_type(0)) == "Unarmed" && std::string(category_for_oar_type(1)) == "OneHandSword" && std::string(category_for_oar_type(5)) == "TwoHandSword");
-    CHECK(std::string(category_for_oar_type(6)) == "TwoHandAxe" && std::string(category_for_oar_type(10)) == "TwoHandAxe");   // battleaxe and warhammer share a category
+    CHECK(std::string(category_for_oar_type(6)) == "TwoHandAxe" && std::string(category_for_oar_type(10)) == "TwoHandWarhammer");   // battleaxe and warhammer are separated
+    CHECK(std::string(category_for_equipped(1, LeftHandKind::Empty, WeaponKeywordKind::None, WeaponKeywordKind::None)) == "OneHandSword");
+    CHECK(std::string(category_for_equipped(1, LeftHandKind::Weapon, WeaponKeywordKind::None, WeaponKeywordKind::None)) == "DualSword");
+    CHECK(std::string(category_for_equipped(1, LeftHandKind::Shield, WeaponKeywordKind::None, WeaponKeywordKind::None)) == "SwordShield");
+    CHECK(std::string(category_for_equipped(1, LeftHandKind::Magic, WeaponKeywordKind::None, WeaponKeywordKind::None)) == "SwordMagic");
+    CHECK(std::string(category_for_equipped(6, LeftHandKind::Empty, WeaponKeywordKind::Warhammer, WeaponKeywordKind::None)) == "TwoHandWarhammer");
+    CHECK(std::string(category_for_equipped(1, LeftHandKind::Empty, WeaponKeywordKind::Rapier, WeaponKeywordKind::None)) == "AARapier");
+    CHECK(std::string(category_for_equipped(1, LeftHandKind::Weapon, WeaponKeywordKind::Rapier, WeaponKeywordKind::Rapier)) == "AADualRapier");
+    CHECK(std::string(category_for_equipped(5, LeftHandKind::Empty, WeaponKeywordKind::Pike, WeaponKeywordKind::None)) == "AAPike");
+    CHECK(std::string(category_for_equipped(6, LeftHandKind::Empty, WeaponKeywordKind::Halberd, WeaponKeywordKind::None)) == "AAHalberd");
+    CHECK(std::string(category_for_equipped(2, LeftHandKind::Weapon, WeaponKeywordKind::Claw, WeaponKeywordKind::Claw)) == "AAClaw");
     CHECK(std::string(category_for_oar_type(7)) == "Bow" && std::string(category_for_oar_type(9)) == "Crossbow");
     for (int v : {-1, 11, 12, 13, 14, 15, 16, 17, 18, 19, 99}) CHECK(std::string(category_for_oar_type(v)).empty());          // shield, spells, torch: not a right-hand weapon
     CHECK(std::string(category_for_weapon_type(10)) == "Unarmed");                  // the GAME enum folds 10 back to 0: the two tables must never be mixed

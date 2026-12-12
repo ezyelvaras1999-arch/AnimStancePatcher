@@ -81,6 +81,7 @@ public partial class MainWindow : Window
         LanguageCombo.SelectedIndex = 0;
         ApplyLanguage("en");
         RefreshRegistryState();
+        LoadHotkeyFromIni();
     }
 
     private string T(string key, params object[] args)
@@ -89,6 +90,7 @@ public partial class MainWindow : Window
         {
             // English (Default)
             ("en", "Subtitle") => "Drag a mod folder, an OAR/DAR pack, or MO2's 'mods' folder here.",
+            ("en", "Hotkey") => "Menu Hotkey:",
             ("en", "Language") => "Language:",
             ("en", "SlotsSummary") => "Free slots: {0} / {1} | Next pack: #{2}",
             ("en", "SourceLabel") => "Mods Folder / Target Mod:",
@@ -116,6 +118,7 @@ public partial class MainWindow : Window
             ("en", "ScanBtn") => "Scan Folder",
             ("en", "ApplyBtn") => "Apply Selected + Generate .INI",
             ("en", "Ready") => "Ready.",
+            ("en", "HotkeySaved") => "Menu hotkey saved to AnimStance.ini (DIK={0}).",
             ("en", "SlotsRefreshed") => "Slots refreshed: {0} free of {1}.",
             ("en", "InvalidPath") => "Invalid or missing path.",
             ("en", "ScanSummary") => "Found {0} combat set(s) in {1} folder(s) ({2} non-combat, {3} already registered skipped).",
@@ -146,6 +149,7 @@ public partial class MainWindow : Window
 
             // Portuguese (BR)
             ("pt-BR", "Subtitle") => "Arraste uma pasta de mod, um pack OAR/DAR ou a pasta 'mods' do MO2 para cá.",
+            ("pt-BR", "Hotkey") => "Atalho Menu:",
             ("pt-BR", "Language") => "Idioma:",
             ("pt-BR", "SlotsSummary") => "Slots livres: {0} / {1} | Próx. pack: #{2}",
             ("pt-BR", "SourceLabel") => "Pasta Mods / Mod Alvo:",
@@ -173,6 +177,7 @@ public partial class MainWindow : Window
             ("pt-BR", "ScanBtn") => "Analisar Pasta",
             ("pt-BR", "ApplyBtn") => "Aplicar Selecionados + Gerar .INI",
             ("pt-BR", "Ready") => "Pronto.",
+            ("pt-BR", "HotkeySaved") => "Atalho do menu salvo em AnimStance.ini (DIK={0}).",
             ("pt-BR", "SlotsRefreshed") => "Slots atualizados: {0} livres de {1}.",
             ("pt-BR", "InvalidPath") => "Caminho inválido ou inexistente.",
             ("pt-BR", "ScanSummary") => "Encontrados {0} conjunto(s) de combate em {1} pasta(s) ({2} fora de combate, {3} já registrados ignorados).",
@@ -203,6 +208,7 @@ public partial class MainWindow : Window
 
             // Spanish
             ("es", "Subtitle") => "Arrastra una carpeta de mod, un pack OAR/DAR o la carpeta 'mods' de MO2 aquí.",
+            ("es", "Hotkey") => "Atajo Menú:",
             ("es", "Language") => "Idioma:",
             ("es", "SlotsSummary") => "Ranuras libres: {0} / {1} | Próx. pack: #{2}",
             ("es", "SourceLabel") => "Carpeta Mods / Mod Objetivo:",
@@ -230,6 +236,7 @@ public partial class MainWindow : Window
             ("es", "ScanBtn") => "Analizar Carpeta",
             ("es", "ApplyBtn") => "Aplicar Seleccionados + Generar .INI",
             ("es", "Ready") => "Listo.",
+            ("es", "HotkeySaved") => "Atajo del menú guardado en AnimStance.ini (DIK={0}).",
             ("es", "SlotsRefreshed") => "Ranuras actualizadas: {0} libres de {1}.",
             ("es", "InvalidPath") => "Ruta inválida o inexistente.",
             ("es", "ScanSummary") => "Se encontraron {0} conjunto(s) de combate en {1} carpeta(s) ({2} fuera de combate, {3} ya registrados omitidos).",
@@ -264,6 +271,109 @@ public partial class MainWindow : Window
         return args.Length > 0 ? string.Format(raw, args) : raw;
     }
 
+    private bool _loadingHotkey;
+
+    private string? FindAnimStanceIniForRead()
+    {
+        foreach (string root in new[] { OutputDirBox.Text.Trim(), BaseModDirBox.Text.Trim() })
+        {
+            if (string.IsNullOrWhiteSpace(root)) continue;
+            string p1 = Path.Combine(root, "SKSE", "Plugins", "AnimStance.ini");
+            if (File.Exists(p1)) return p1;
+            string p2 = Path.Combine(root, "Data", "SKSE", "Plugins", "AnimStance.ini");
+            if (File.Exists(p2)) return p2;
+        }
+        return null;
+    }
+
+    private string GetAnimStanceIniWritePath()
+    {
+        string baseRoot = BaseModDirBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(baseRoot))
+        {
+            string dataPlugins = Path.Combine(baseRoot, "Data", "SKSE", "Plugins");
+            if (Directory.Exists(Path.Combine(baseRoot, "Data")))
+                return Path.Combine(dataPlugins, "AnimStance.ini");
+            string rootPlugins = Path.Combine(baseRoot, "SKSE", "Plugins");
+            if (Directory.Exists(rootPlugins) || File.Exists(Path.Combine(baseRoot, _registry.PluginName)))
+                return Path.Combine(rootPlugins, "AnimStance.ini");
+        }
+        string outRoot = OutputDirBox.Text.Trim();
+        return Path.Combine(string.IsNullOrWhiteSpace(outRoot) ? AppDomain.CurrentDomain.BaseDirectory : outRoot, "SKSE", "Plugins", "AnimStance.ini");
+    }
+
+    private void LoadHotkeyFromIni()
+    {
+        _loadingHotkey = true;
+        try
+        {
+            int hk = 0;
+            string? ini = FindAnimStanceIniForRead();
+            if (ini != null)
+            {
+                foreach (string rawLine in File.ReadAllLines(ini, Encoding.UTF8))
+                {
+                    string line = rawLine.Trim();
+                    if (line.StartsWith("Hotkey=", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(line["Hotkey=".Length..].Trim(), out int val))
+                    {
+                        hk = val;
+                        break;
+                    }
+                }
+            }
+            foreach (var obj in HotkeyCombo.Items)
+            {
+                if (obj is ComboBoxItem cbi && cbi.Tag is string tag && int.TryParse(tag, out int tval) && tval == hk)
+                {
+                    HotkeyCombo.SelectedItem = cbi;
+                    return;
+                }
+            }
+            HotkeyCombo.SelectedIndex = 0;
+        }
+        finally { _loadingHotkey = false; }
+    }
+
+    private void HotkeyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingHotkey || HotkeyLabel == null) return;
+        if (HotkeyCombo.SelectedItem is not ComboBoxItem cbi || cbi.Tag is not string tag || !int.TryParse(tag, out int dik))
+            return;
+
+        try
+        {
+            string iniPath = GetAnimStanceIniWritePath();
+            string? dir = Path.GetDirectoryName(iniPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            if (File.Exists(iniPath))
+            {
+                var lines = File.ReadAllLines(iniPath, Encoding.UTF8).ToList();
+                bool replaced = false;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (lines[i].Trim().StartsWith("Hotkey=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines[i] = $"Hotkey={dik}";
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) lines.Add($"Hotkey={dik}");
+                File.WriteAllLines(iniPath, lines, new UTF8Encoding(false));
+            }
+            else
+            {
+                File.WriteAllText(iniPath,
+                    $"; AnimStance LE - base configuration\n[General]\nPlugin={_registry.PluginName}\nHotkey={dik}\n",
+                    new UTF8Encoding(false));
+            }
+            SetStatus(T("HotkeySaved", dik), false);
+        }
+        catch { }
+    }
+
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (SubtitleText == null) return;
@@ -275,6 +385,7 @@ public partial class MainWindow : Window
     {
         _lang = langCode;
         SubtitleText.Text = T("Subtitle");
+        HotkeyLabel.Text = T("Hotkey");
         LanguageLabel.Text = T("Language");
         SourceLabel.Text = T("SourceLabel");
         BrowseFolderBtn.Content = T("BrowseFolder");

@@ -46,15 +46,72 @@ void* player() {
     return readable(p, 0x140) ? p : nullptr;
 }
 
-// Right hand: nothing -> 0, a weapon -> its animation type, anything else (spell, torch...) -> kHandHoldsOther.
-int read_weapon_type(void* p) {
+as::WeaponKeywordKind read_weapon_keyword(void* weap) {
+    if (!weap || !readable(weap, 0x100) || *((uint8_t*)weap + 0x12) != 0x29)
+        return as::WeaponKeywordKind::None;
+    // Safely probe BGSKeywordForm { vtbl, BGSKeyword** keywords, UInt32 numKeywords } inside TESObjectWEAP
+    for (unsigned off = 0x78; off <= 0xB8; off += 4) {
+        void** kwArr = *(void***)((uint8_t*)weap + off);
+        uint32_t count = *(uint32_t*)((uint8_t*)weap + off + 4);
+        if (!kwArr || count == 0 || count > 32) continue;
+        if (!readable(kwArr, count * 4)) continue;
+        void* first = kwArr[0];
+        if (!first || !readable(first, 0x1C) || *((uint8_t*)first + 0x12) != 0x04) continue; // 0x04 = BGSKeyword
+        as::WeaponKeywordKind best = as::WeaponKeywordKind::None;
+        for (uint32_t i = 0; i < count; ++i) {
+            void* kw = kwArr[i];
+            if (!kw || !readable(kw, 0x1C) || *((uint8_t*)kw + 0x12) != 0x04) continue;
+            const char* name = *(const char**)((uint8_t*)kw + 0x14); // BGSKeyword::keyword (BSFixedString)
+            if (!name || !readable(name, 4)) continue;
+            as::WeaponKeywordKind k = as::keyword_from_name(name);
+            if (k != as::WeaponKeywordKind::None) {
+                // Prefer specific AA / Warhammer keywords over generic Battleaxe
+                if (k != as::WeaponKeywordKind::Battleaxe) return k;
+                best = k;
+            }
+        }
+        if (best != as::WeaponKeywordKind::None) return best;
+        break;
+    }
+    return as::WeaponKeywordKind::None;
+}
+
+void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
+                as::WeaponKeywordKind& outRightKw, as::WeaponKeywordKind& outLeftKw) {
+    outRightType = -1;
+    outLeft = as::LeftHandKind::Empty;
+    outRightKw = as::WeaponKeywordKind::None;
+    outLeftKw = as::WeaponKeywordKind::None;
     void* process = *(void**)((uint8_t*)p + 0x88);                      // Actor::processManager
-    if (!readable(process, 0x70)) return -1;
+    if (!readable(process, 0x70)) return;
+
     void* right = *(void**)((uint8_t*)process + 0x6C);                   // equippedObject[right]
-    if (!right) return 0;
-    if (!readable(right, 0x100)) return -1;
-    if (*((uint8_t*)right + 0x12) != 0x29) return as::kHandHoldsOther;   // formType 0x29 = weapon
-    return *((uint8_t*)right + 0xC0 + 0x31);                             // TESObjectWEAP::gameData.type
+    if (!right) {
+        outRightType = 0;
+    } else if (readable(right, 0x100)) {
+        if (*((uint8_t*)right + 0x12) != 0x29) outRightType = as::kHandHoldsOther;
+        else {
+            outRightType = *((uint8_t*)right + 0xC0 + 0x31);             // TESObjectWEAP::gameData.type
+            outRightKw = read_weapon_keyword(right);
+        }
+    }
+
+    void* left = *(void**)((uint8_t*)process + 0x68);                    // equippedObject[left]
+    if (!left) {
+        outLeft = as::LeftHandKind::Empty;
+    } else if (readable(left, 0x20)) {
+        uint8_t ft = *((uint8_t*)left + 0x12);
+        if (ft == 0x29) {
+            outLeft = as::LeftHandKind::Weapon;
+            outLeftKw = read_weapon_keyword(left);
+        } else if (ft == 0x1A) {
+            outLeft = as::LeftHandKind::Shield;                          // TESObjectARMO in left hand = Shield
+        } else if (ft == 0x16 || ft == 0x17) {
+            outLeft = as::LeftHandKind::Magic;                           // Spell / Scroll
+        } else {
+            outLeft = as::LeftHandKind::Other;
+        }
+    }
 }
 
 int find_mod_index(const char* name) {
@@ -98,7 +155,7 @@ void do_refresh(bool verify) {
     s.pluginLoaded = g_modIndex >= 0;
     s.present.resize(g_cfg->categories.size());
     void* p = g_ok ? player() : nullptr;
-    if (p) s.weaponType = read_weapon_type(p);
+    if (p) read_hands(p, s.weaponType, s.leftHand, s.rightKeyword, s.leftKeyword);
     for (size_t c = 0; c < g_cfg->categories.size(); ++c) {
         const as::Category& cat = g_cfg->categories[c];
         s.present[c].assign(cat.styles.size(), false);

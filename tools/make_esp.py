@@ -4,7 +4,7 @@ import sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "Data"
 PLUG = "AnimStanceLE.esp"
-SLOTS = 64
+SLOTS = 128
 MASTER_INDEX = 1  # Skyrim.esm
 
 

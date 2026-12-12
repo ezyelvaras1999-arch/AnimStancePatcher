@@ -14,22 +14,47 @@ public static class WeaponTables
 {
     public static readonly IReadOnlyList<string> CategoryOrder = new[]
     {
-        "Unarmed", "OneHandSword", "Dagger", "OneHandAxe", "OneHandMace",
-        "TwoHandSword", "TwoHandAxe", "Bow", "Staff", "Crossbow"
+        "Unarmed",
+        "OneHandSword", "DualSword", "SwordShield", "SwordMagic",
+        "Dagger", "DualDagger", "DaggerShield", "DaggerMagic",
+        "OneHandAxe", "DualAxe", "AxeShield", "AxeMagic",
+        "OneHandMace", "DualMace", "MaceShield", "MaceMagic",
+        "TwoHandSword", "TwoHandAxe", "TwoHandWarhammer",
+        "Bow", "Staff", "Crossbow",
+        "AARapier", "AADualRapier", "AAPike", "AAHalberd", "AAQtrStaff", "AAClaw"
     };
 
     public static readonly IReadOnlyDictionary<string, string> CategoryLabels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["Unarmed"] = "Unarmed",
-        ["OneHandSword"] = "One-handed sword",
-        ["Dagger"] = "Dagger",
-        ["OneHandAxe"] = "One-handed axe",
-        ["OneHandMace"] = "One-handed mace",
-        ["TwoHandSword"] = "Two-handed sword",
-        ["TwoHandAxe"] = "Battleaxe / warhammer",
+        ["OneHandSword"] = "Sword 1H",
+        ["DualSword"] = "Dual Sword",
+        ["SwordShield"] = "Sword + Shield",
+        ["SwordMagic"] = "Sword + Magic",
+        ["Dagger"] = "Dagger 1H",
+        ["DualDagger"] = "Dual Dagger",
+        ["DaggerShield"] = "Dagger + Shield",
+        ["DaggerMagic"] = "Dagger + Magic",
+        ["OneHandAxe"] = "Axe 1H",
+        ["DualAxe"] = "Dual Axe",
+        ["AxeShield"] = "Axe + Shield",
+        ["AxeMagic"] = "Axe + Magic",
+        ["OneHandMace"] = "Mace 1H",
+        ["DualMace"] = "Dual Mace",
+        ["MaceShield"] = "Mace + Shield",
+        ["MaceMagic"] = "Mace + Magic",
+        ["TwoHandSword"] = "Greatsword 2H",
+        ["TwoHandAxe"] = "Battleaxe 2H",
+        ["TwoHandWarhammer"] = "Warhammer 2H",
         ["Bow"] = "Bow",
         ["Staff"] = "Staff",
-        ["Crossbow"] = "Crossbow"
+        ["Crossbow"] = "Crossbow",
+        ["AARapier"] = "AA Rapier 1H",
+        ["AADualRapier"] = "AA Dual Rapier",
+        ["AAPike"] = "AA Spear / Pike",
+        ["AAHalberd"] = "AA Halberd",
+        ["AAQtrStaff"] = "AA Quarterstaff",
+        ["AAClaw"] = "AA Claws"
     };
 
     // OAR IsEquippedType values (LE & SE):
@@ -47,7 +72,7 @@ public static class WeaponTables
         [7] = "Bow",
         [8] = "Staff",
         [9] = "Crossbow",
-        [10] = "TwoHandAxe"
+        [10] = "TwoHandWarhammer"
     };
 
     // DAR IsEquippedRightType values (LE & SE):
@@ -399,7 +424,7 @@ public static class ModAnalyzer
         if (LooksLikeNonCombat(body, hkxFileNames) && !HasCombatEvidence(body, hkxFileNames))
             return new CombatClassification(false, string.Empty, string.Empty, "Condição de corrida/cenário fora de combate", isSpecific);
 
-        string categoryId = WeaponTables.DefaultDarMap[rCode];
+        string categoryId = ResolveCategoryWithOffhand(rCode, leftTypes, hasLeftShield, isOar: false, hintName);
         string comboLabel = BuildCombinationLabel(rCode, leftTypes, hasLeftShield, isOar: false, hintName);
         return new CombatClassification(true, categoryId, comboLabel, string.Empty, isSpecific);
     }
@@ -453,9 +478,64 @@ public static class ModAnalyzer
         if (hasNonCombatCond && !hasCombatCond && !HasCombatEvidence(jsonText, hkxFileNames))
             return new CombatClassification(false, string.Empty, string.Empty, "Condição de corrida/cenário fora de combate", isSpecific);
 
-        string categoryId = WeaponTables.DefaultOarMap[rCode];
+        string categoryId = ResolveCategoryWithOffhand(rCode, leftTypes, hasLeftShield, isOar: true, hintName);
         string comboLabel = BuildCombinationLabel(rCode, leftTypes, hasLeftShield, isOar: true, hintName);
         return new CombatClassification(true, categoryId, comboLabel, string.Empty, isSpecific);
+    }
+
+    private static string ResolveCategoryWithOffhand(int rightCode, List<int> leftTypes, bool hasLeftShield, bool isOar, string hintName)
+    {
+        if (rightCode == 6 || rightCode == 10)
+        {
+            if (isOar && rightCode == 10) return "TwoHandWarhammer";
+            if (!string.IsNullOrWhiteSpace(hintName) &&
+                (hintName.Contains("warhammer", StringComparison.OrdinalIgnoreCase) ||
+                 hintName.Contains("hammer", StringComparison.OrdinalIgnoreCase) ||
+                 hintName.Contains("martelo", StringComparison.OrdinalIgnoreCase) ||
+                 hintName.Contains("jormungandr", StringComparison.OrdinalIgnoreCase)) &&
+                !hintName.Contains("battleaxe", StringComparison.OrdinalIgnoreCase))
+                return "TwoHandWarhammer";
+            return "TwoHandAxe";
+        }
+
+        if (WeaponTables.IsOneHandMeleeCode(rightCode))
+        {
+            if (hasLeftShield)
+            {
+                return rightCode switch
+                {
+                    1 => "SwordShield",
+                    2 => "DaggerShield",
+                    3 => "AxeShield",
+                    4 => "MaceShield",
+                    _ => WeaponTables.DefaultOarMap[rightCode]
+                };
+            }
+            if (leftTypes.Any(v => v >= (isOar ? 11 : 10)))
+            {
+                return rightCode switch
+                {
+                    1 => "SwordMagic",
+                    2 => "DaggerMagic",
+                    3 => "AxeMagic",
+                    4 => "MaceMagic",
+                    _ => WeaponTables.DefaultOarMap[rightCode]
+                };
+            }
+            if (leftTypes.Any(v => WeaponTables.IsOneHandMeleeCode(v)))
+            {
+                return rightCode switch
+                {
+                    1 => "DualSword",
+                    2 => "DualDagger",
+                    3 => "DualAxe",
+                    4 => "DualMace",
+                    _ => WeaponTables.DefaultOarMap[rightCode]
+                };
+            }
+        }
+
+        return isOar ? WeaponTables.DefaultOarMap[rightCode] : WeaponTables.DefaultDarMap[rightCode];
     }
 
     private static string BuildCombinationLabel(int rightCode, List<int> leftTypes, bool hasLeftShield, bool isOar, string hintName)
@@ -510,7 +590,7 @@ public static class ModAnalyzer
             return new CombatClassification(true, "TwoHandSword", "Greatsword 2H", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "WeapTypeWarhammer", "warhammer"))
-            return new CombatClassification(true, "TwoHandAxe", "Warhammer 2H", string.Empty, isSpecific);
+            return new CombatClassification(true, "TwoHandWarhammer", "Warhammer 2H", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "WeapTypeBattleaxe", "battleaxe"))
             return new CombatClassification(true, "TwoHandAxe", "Battleaxe 2H", string.Empty, isSpecific);
@@ -541,35 +621,35 @@ public static class ModAnalyzer
 
         if ((isNewArmoury && ContainsAny(rawText, "\"E4580\"", "0x0e4580", "0xe4580")) ||
             ContainsAny(combined, "WeapTypeHalberd", "crossnaginata", "naginata", "halberd"))
-            return new CombatClassification(true, "TwoHandAxe", "Halberd 2H", string.Empty, isSpecific);
+            return new CombatClassification(true, "AAHalberd", "Halberd 2H", string.Empty, isSpecific);
 
         if ((isNewArmoury && ContainsAny(rawText, "\"E457E\"", "\"E457F\"", "0x0e457e", "0xe457e", "0x0e457f", "0xe457f")) ||
             ContainsAny(combined, "WeapTypePike", "WeapTypeSpear", "pike", "lance"))
-            return new CombatClassification(true, "TwoHandSword", "Pike / Lance 2H", string.Empty, isSpecific);
+            return new CombatClassification(true, "AAPike", "Pike / Lance 2H", string.Empty, isSpecific);
 
         if ((isNewArmoury && ContainsAny(rawText, "\"E4581\"", "0x0e4581", "0xe4581")) ||
             ContainsAny(combined, "WeapTypeQtrStaff", "twinblade", "qtrstaff", "quarterstaff"))
-            return new CombatClassification(true, "TwoHandAxe", "Twinblade 2H", string.Empty, isSpecific);
+            return new CombatClassification(true, "AAQtrStaff", "Twinblade 2H", string.Empty, isSpecific);
 
         if ((isNewArmoury && (ContainsAny(rawText, "\"801\"", "0x000801", "0x801"))) ||
             ContainsAny(combined, "WeapTypeRapier", "rapier"))
-            return new CombatClassification(true, "OneHandSword", isDualArmoury ? "Dual Rapier" : (hasShield ? "Rapier + Shield" : "Rapier 1H"), string.Empty, isSpecific);
+            return new CombatClassification(true, isDualArmoury ? "AADualRapier" : "AARapier", isDualArmoury ? "Dual Rapier" : (hasShield ? "Rapier + Shield" : "Rapier 1H"), string.Empty, isSpecific);
 
         if ((isNewArmoury && ContainsAny(rawText, "\"19AAB4\"", "0x19aab4")) ||
             ContainsAny(combined, "WeapTypeClaw", "beastclaw", "claws"))
-            return new CombatClassification(true, "Dagger", isDualArmoury ? "Dual Claw" : "Claw", string.Empty, isSpecific);
+            return new CombatClassification(true, "AAClaw", isDualArmoury ? "Dual Claw" : "Claw", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "WeapTypeDagger", "dagger"))
-            return new CombatClassification(true, "Dagger", hasShield ? "Dagger + Shield" : "Dagger", string.Empty, isSpecific);
+            return new CombatClassification(true, hasShield ? "DaggerShield" : "Dagger", hasShield ? "Dagger + Shield" : "Dagger", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "WeapTypeWarAxe", "waraxe", "1h axe", "axe 1h"))
-            return new CombatClassification(true, "OneHandAxe", hasShield ? "Axe + Shield" : "Axe 1H", string.Empty, isSpecific);
+            return new CombatClassification(true, hasShield ? "AxeShield" : "OneHandAxe", hasShield ? "Axe + Shield" : "Axe 1H", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "WeapTypeMace", "mace"))
-            return new CombatClassification(true, "OneHandMace", hasShield ? "Mace + Shield" : "Mace 1H", string.Empty, isSpecific);
+            return new CombatClassification(true, hasShield ? "MaceShield" : "OneHandMace", hasShield ? "Mace + Shield" : "Mace 1H", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "WeapTypeSword", "1hm_", "sword"))
-            return new CombatClassification(true, "OneHandSword", hasShield ? "Sword + Shield" : "Sword 1H", string.Empty, isSpecific);
+            return new CombatClassification(true, hasShield ? "SwordShield" : "OneHandSword", hasShield ? "Sword + Shield" : "Sword 1H", string.Empty, isSpecific);
 
         if (ContainsAny(combined, "h2h_", "unarmed"))
             return new CombatClassification(true, "Unarmed", "Unarmed", string.Empty, isSpecific);

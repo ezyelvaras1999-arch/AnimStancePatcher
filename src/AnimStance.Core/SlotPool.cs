@@ -12,7 +12,7 @@ public readonly record struct SlotInfo(int Slot, uint EffectFormId, uint SpellFo
 
 public static class SlotPool
 {
-    public const int DefaultSlotCount = 64;
+    public const int DefaultSlotCount = 128;
 
     public static uint SlotEffect(int n, int maxSlots = DefaultSlotCount)
     {

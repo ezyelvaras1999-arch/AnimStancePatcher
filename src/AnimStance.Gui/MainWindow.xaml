@@ -137,6 +137,22 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                <TextBlock x:Name="HotkeyLabel" Text="Menu Hotkey:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
+                <ComboBox x:Name="HotkeyCombo" Width="110" Margin="0,0,12,0"
+                          Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"
+                          SelectionChanged="HotkeyCombo_SelectionChanged">
+                    <ComboBoxItem Content="None (KHA-OS)" Tag="0"/>
+                    <ComboBoxItem Content="F6" Tag="64"/>
+                    <ComboBoxItem Content="F7" Tag="65"/>
+                    <ComboBoxItem Content="F8" Tag="66"/>
+                    <ComboBoxItem Content="F9" Tag="67"/>
+                    <ComboBoxItem Content="F10" Tag="68"/>
+                    <ComboBoxItem Content="F11" Tag="87"/>
+                    <ComboBoxItem Content="F12" Tag="88"/>
+                    <ComboBoxItem Content="Insert" Tag="210"/>
+                    <ComboBoxItem Content="Home" Tag="199"/>
+                    <ComboBoxItem Content="End" Tag="207"/>
+                </ComboBox>
                 <TextBlock x:Name="LanguageLabel" Text="Language:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
                 <ComboBox x:Name="LanguageCombo" Width="135"
                           Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"
