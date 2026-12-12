@@ -13,7 +13,10 @@ public sealed record ModManagerDetectionResult(
     string? InstalledModDir,
     string? ModsSourceDir,
     IReadOnlyList<string> EnabledModNames,
-    string? GameDataDir);
+    string? GameDataDir)
+{
+    public bool IsInstalled => !string.IsNullOrEmpty(InstalledModDir) && Directory.Exists(InstalledModDir);
+}
 
 public static class ModManagerLocator
 {
