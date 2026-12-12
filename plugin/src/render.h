@@ -9,6 +9,7 @@ struct IDirect3DDevice9;
 namespace ui {
 
 enum class StatusKind { Info, Ok, Error, Pending };
+enum class QuickOverlayKind { None = 0, Toast = 1, QuickBar = 2, QuickWheel = 3 };
 
 struct Model {
     const as::Config*  cfg = nullptr;
@@ -23,8 +24,28 @@ struct Model {
     bool               drawPointer = false;
 };
 
+struct QuickModel {
+    QuickOverlayKind         kind = QuickOverlayKind::None;
+    std::string              catLabel;
+    std::vector<as::Style>   styles;
+    int                      activeStyle = 0;
+    int                      selectedIndex = 0;
+    int                      scroll = 0;
+    std::string              toastTitle;
+    std::string              toastSub;
+    float                    pointerX = -1.f, pointerY = -1.f;
+    bool                     drawPointer = false;
+};
+
+// Shared geometry helpers for QuickBar / QuickWheel hit-testing
+int quick_bar_visible_rows(int totalStyles);
+as::Rect quick_bar_panel_rect(int width, int height, int totalStyles);
+int quick_bar_hit_test(int width, int height, int totalStyles, int scroll, float px, float py);
+int quick_wheel_hit_test(int width, int height, int totalStyles, float px, float py);
+
 // Draws the whole panel. Returns false if the device could not be used (the caller closes the menu).
 bool draw(IDirect3DDevice9* dev, int width, int height, const Model& m, const as::Layout& layout);
+bool draw_quick(IDirect3DDevice9* dev, int width, int height, const QuickModel& qm);
 void release();
 const char* last_error();   // why the last draw() returned false
 

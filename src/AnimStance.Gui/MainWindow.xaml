@@ -163,6 +163,21 @@
                     <ComboBoxItem Content="Home" Tag="199"/>
                     <ComboBoxItem Content="End" Tag="207"/>
                 </ComboBox>
+                <TextBlock x:Name="QuickHotkeyLabel" Text="Quick Key:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
+                <ComboBox x:Name="QuickHotkeyCombo" Width="88" Margin="0,0,10,0"
+                          Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"
+                          SelectionChanged="QuickHotkeyCombo_SelectionChanged">
+                    <ComboBoxItem Content="Off" Tag="0"/>
+                    <ComboBoxItem Content="F4" Tag="62"/>
+                    <ComboBoxItem Content="F6" Tag="64"/>
+                    <ComboBoxItem Content="F7" Tag="65"/>
+                    <ComboBoxItem Content="F8" Tag="66"/>
+                    <ComboBoxItem Content="F9" Tag="67"/>
+                    <ComboBoxItem Content="G" Tag="34"/>
+                    <ComboBoxItem Content="V" Tag="47"/>
+                    <ComboBoxItem Content="X" Tag="45"/>
+                    <ComboBoxItem Content="Z" Tag="44"/>
+                </ComboBox>
                 <TextBlock x:Name="LanguageLabel" Text="Language:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
                 <ComboBox x:Name="LanguageCombo" Width="135" Margin="0,0,10,0"
                           Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"

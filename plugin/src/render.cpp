@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -156,6 +157,20 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     b.rect(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, closeHot ? 0xE0803030 : kRow);
     b.frame(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, 1.5f * s, closeHot ? kRed : kPanelEdge);
     b.text(L.closeBtn.x + (L.closeBtn.w - b.measure("X", 20 * s)) * .5f, L.closeBtn.y + 5 * s, 20 * s, kText, "X");
+    // Quick-Switch mode selector in header
+    const char* qLabels[3] = { "Toast", "Bar", "Wheel" };
+    const int curQ = (int)cfg.quickMode;
+    const float qLabelW = b.measure("Quick:", 13 * s);
+    b.text(L.quickModeBtns[0].x - qLabelW - 8 * s, L.quickModeBtns[0].y + 5 * s, 13 * s, kDim, "Quick:");
+    for (int i = 0; i < 3; ++i) {
+        const as::Rect& qb = L.quickModeBtns[i];
+        const bool qAct = (curQ == i);
+        const bool qHot = (m.hover.kind == as::HitKind::QuickModeBtn && m.hover.index == i);
+        b.rect(qb.x, qb.y, qb.w, qb.h, qAct ? kRowSel : (qHot ? kRowHover : kRow));
+        b.frame(qb.x, qb.y, qb.w, qb.h, qAct ? 1.5f * s : 1.f * s, qAct ? kGold : with_alpha(kPanelEdge, 0x80));
+        const float tw = b.measure(qLabels[i], 13 * s);
+        b.text(qb.x + (qb.w - tw) * .5f, qb.y + 5 * s, 13 * s, qAct ? kGold : kText, qLabels[i]);
+    }
     auto draw_scrollbar = [&](const as::Rect& sb, int total, int vis, int scroll) {
         if (total <= vis || vis <= 0) return;
         b.rect(sb.x, sb.y, sb.w, sb.h, 0x601E2733);
@@ -167,7 +182,7 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     };
 
     // categories (scrolled)
-    b.text(L.catList.x + 4 * s, L.catList.y - 24 * s, 14 * s, kDim, "WEAPON");
+    b.text(L.catList.x + 4 * s, L.catList.y - 24 * s, 14 * s, m.nav.focusCol == 0 ? kGold : kDim, "WEAPON");
     for (size_t i = 0; i < L.catRows.size(); ++i) {
         const int idx = L.catScroll + (int)i;
         if (idx < 0 || idx >= (int)cfg.categories.size()) break;
@@ -175,6 +190,7 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
         const bool sel = idx == m.nav.cat, hot = m.hover.kind == as::HitKind::Category && m.hover.index == idx;
         b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
         if (sel) b.rect(r.x, r.y, 4 * s, r.h, kGold);
+        if (sel && m.nav.focusCol == 0) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
         const std::string& label = cfg.categories[idx].label;
         const bool inHand = idx == m.equippedCat;
         const float tagW = inHand ? b.measure("IN HAND", 12 * s) + 16 * s : 0.f;
@@ -190,14 +206,14 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     const as::Category& cat = cfg.categories[std::max(0, std::min(m.nav.cat, (int)cfg.categories.size() - 1))];
     const bool stateKnown = m.nativesOk && m.pluginLoaded;
     const int cur = (m.nav.cat < (int)m.current.size()) ? m.current[m.nav.cat] : 0;
-    b.text(L.styleList.x + 4 * s, L.styleList.y - 24 * s, 14 * s, kDim, "STYLE");
+    b.text(L.styleList.x + 4 * s, L.styleList.y - 24 * s, 14 * s, m.nav.focusCol == 1 ? kGold : kDim, "STYLE");
     for (size_t i = 0; i < L.styleRows.size(); ++i) {
         const int idx = L.styleScroll + (int)i;
         if (idx < 0 || idx >= (int)cat.styles.size()) break;
         const as::Rect& r = L.styleRows[i];
         const bool sel = idx == m.nav.style, hot = m.hover.kind == as::HitKind::Style && m.hover.index == idx, active = stateKnown && idx == cur;
         b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
-        if (sel) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
+        if (sel && m.nav.focusCol == 1) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
         const float cx = r.x + 28 * s, cy = r.y + r.h * .5f, rad = 9 * s;
         b.rect(cx - rad, cy - rad, 2 * rad, 2 * rad, active ? kGold : 0xFF4A5666);
         b.rect(cx - rad + 3 * s, cy - rad + 3 * s, 2 * rad - 6 * s, 2 * rad - 6 * s, active ? 0xFF2A2210 : kRow);
@@ -216,7 +232,7 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     DWORD stc = (!m.nativesOk || !m.pluginLoaded) ? kRed : sc;
     b.rect(L.footer.x, L.footer.y, L.footer.w, 1.5f * s, with_alpha(kPanelEdge, 0x90));
     b.text(L.footer.x + 4 * s, L.footer.y + 10 * s, 18 * s, stc, status, L.footer.w - 8 * s);
-    b.text(L.footer.x + 4 * s, L.footer.y + 38 * s, 15 * s, kDim, "Click/Wheel: select & scroll   |   Drag title/corner: move/resize   |   Esc: close", L.footer.w - 8 * s);
+    b.text(L.footer.x + 4 * s, L.footer.y + 38 * s, 15 * s, kDim, "Arrows: Left/Right column, Up/Down move   |   Wheel: scroll   |   Drag title/corner", L.footer.w - 8 * s);
     // resize grip
     const DWORD gripCol = (m.hover.kind == as::HitKind::ResizeGrip) ? kGold : with_alpha(kPanelEdge, 0xB0);
     b.tri(L.resizeGrip.x + L.resizeGrip.w - 2 * s, L.resizeGrip.y + 4 * s, L.resizeGrip.x + 4 * s, L.resizeGrip.y + L.resizeGrip.h - 2 * s, L.resizeGrip.x + L.resizeGrip.w - 2 * s, L.resizeGrip.y + L.resizeGrip.h - 2 * s, gripCol);
@@ -248,7 +264,216 @@ void set_states(IDirect3DDevice9* d, int w, int h) {
     d->SetViewport(&vp);
 }
 
+
+float ui_scale(int height) {
+    float s = (float)height / 1080.f;
+    if (s < 0.6f) s = 0.6f;
+    if (s > 2.0f) s = 2.0f;
+    return s;
+}
+
+void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
+    const float s = ui_scale(height);
+    if (qm.kind == QuickOverlayKind::Toast) {
+        const float w = 380.f * s, h = 76.f * s;
+        const float x = (float)width - w - 28.f * s, y = 28.f * s;
+        b.rect(x - 4 * s, y - 4 * s, w + 8 * s, h + 8 * s, 0x66000000);
+        b.rect(x, y, w, h, kPanel);
+        b.frame(x, y, w, h, 1.5f * s, kPanelEdge);
+        b.rect(x, y, 5 * s, h, kGold);
+        b.text(x + 16 * s, y + 12 * s, 14 * s, kGold, qm.toastTitle, w - 28 * s);
+        b.text(x + 16 * s, y + 36 * s, 21 * s, kText, qm.toastSub, w - 28 * s);
+        return;
+    }
+
+    if (qm.kind == QuickOverlayKind::QuickBar) {
+        const int total = (int)qm.styles.size();
+        const int vis = quick_bar_visible_rows(total);
+        const as::Rect p = quick_bar_panel_rect(width, height, total);
+        b.rect(p.x - 6 * s, p.y - 6 * s, p.w + 12 * s, p.h + 12 * s, 0x66000000);
+        b.rect(p.x, p.y, p.w, p.h, kPanel);
+        b.frame(p.x, p.y, p.w, p.h, 2 * s, kPanelEdge);
+        b.text(p.x + 20 * s, p.y + 14 * s, 22 * s, kGold, qm.catLabel, p.w - 40 * s);
+        b.rect(p.x + 18 * s, p.y + 48 * s, p.w - 36 * s, 1.5f * s, with_alpha(kPanelEdge, 0x80));
+
+        const float listTop = p.y + 58.f * s;
+        const float rowH = 44.f * s, stepH = 48.f * s;
+        const float rowW = (total > vis) ? (p.w - 50.f * s) : (p.w - 36.f * s);
+        const int scroll = std::max(0, std::min(qm.scroll, std::max(0, total - vis)));
+        for (int i = 0; i < vis && scroll + i < total; ++i) {
+            const int idx = scroll + i;
+            const float rx = p.x + 18.f * s, ry = listTop + i * stepH;
+            const bool sel = (idx == qm.selectedIndex), act = (idx == qm.activeStyle);
+            b.rect(rx, ry, rowW, rowH, sel ? kRowSel : kRow);
+            if (sel) b.frame(rx, ry, rowW, rowH, 1.5f * s, kGold);
+            const float tagW = act ? b.measure("ACTIVE", 12 * s) + 8 * s : 0.f;
+            b.text(rx + 14 * s, ry + 10 * s, 19 * s, act ? kText : 0xFFCBC6B8, qm.styles[idx].name, rowW - 26 * s - tagW);
+            if (act) b.text(rx + rowW - tagW - 8 * s, ry + 14 * s, 12 * s, kGreen, "ACTIVE");
+        }
+        if (total > vis && vis > 0) {
+            const float sbX = p.x + p.w - 24.f * s, sbW = 7.f * s, sbH = vis * stepH - 4.f * s;
+            b.rect(sbX, listTop, sbW, sbH, 0x601E2733);
+            const float thumbH = std::max(20.f * s, sbH * ((float)vis / (float)total));
+            const float thumbY = listTop + (sbH - thumbH) * ((float)scroll / (float)std::max(1, total - vis));
+            b.rect(sbX + 1.f * s, thumbY, sbW - 2.f * s, thumbH, with_alpha(kGold, 0xD0));
+        }
+        b.text(p.x + 18 * s, p.y + p.h - 28 * s, 13 * s, kDim, "Wheel/Arrows: select  |  Click/Enter: apply  |  Esc: close", p.w - 36 * s);
+    }
+
+    if (qm.kind == QuickOverlayKind::QuickWheel) {
+        const int n = (int)qm.styles.size();
+        const float cx = (float)width * 0.5f, cy = (float)height * 0.5f;
+        const float innerR = 78.f * s, outerR = 240.f * s;
+        const float twoPi = 6.28318530718f;
+        const int segsPerSlice = std::max(6, 48 / std::max(1, n));
+
+        // Subtle backdrop circle
+        const int bgSegs = 48;
+        for (int k = 0; k < bgSegs; ++k) {
+            float a0 = twoPi * k / bgSegs, a1 = twoPi * (k + 1) / bgSegs;
+            b.tri(cx, cy, cx + std::cos(a0) * (outerR + 8 * s), cy + std::sin(a0) * (outerR + 8 * s),
+                  cx + std::cos(a1) * (outerR + 8 * s), cy + std::sin(a1) * (outerR + 8 * s), 0x88000000);
+        }
+
+        for (int i = 0; i < n; ++i) {
+            const float startA = -twoPi * 0.25f + (twoPi * i / n) - (twoPi / (2 * n));
+            const float endA   = startA + (twoPi / n);
+            const bool sel = (i == qm.selectedIndex);
+            const bool act = (i == qm.activeStyle);
+            const DWORD fill = sel ? kRowSel : (act ? 0xD01C3328 : kPanel);
+            const float rOut = sel ? (outerR + 8.f * s) : outerR;
+            const float gap = (n > 1) ? 0.015f : 0.f;
+            const float aStart = startA + gap, aEnd = endA - gap;
+
+            for (int k = 0; k < segsPerSlice; ++k) {
+                const float t0 = aStart + (aEnd - aStart) * ((float)k / segsPerSlice);
+                const float t1 = aStart + (aEnd - aStart) * ((float)(k + 1) / segsPerSlice);
+                const float ix0 = cx + std::cos(t0) * innerR, iy0 = cy + std::sin(t0) * innerR;
+                const float ix1 = cx + std::cos(t1) * innerR, iy1 = cy + std::sin(t1) * innerR;
+                const float ox0 = cx + std::cos(t0) * rOut,   oy0 = cy + std::sin(t0) * rOut;
+                const float ox1 = cx + std::cos(t1) * rOut,   oy1 = cy + std::sin(t1) * rOut;
+                b.tri(ix0, iy0, ox0, oy0, ox1, oy1, fill);
+                b.tri(ix0, iy0, ox1, oy1, ix1, iy1, fill);
+            }
+            if (sel) {
+                for (int k = 0; k < segsPerSlice; ++k) {
+                    const float t0 = aStart + (aEnd - aStart) * ((float)k / segsPerSlice);
+                    const float t1 = aStart + (aEnd - aStart) * ((float)(k + 1) / segsPerSlice);
+                    const float r0 = rOut - 3.f * s, r1 = rOut;
+                    b.tri(cx + std::cos(t0) * r0, cy + std::sin(t0) * r0, cx + std::cos(t0) * r1, cy + std::sin(t0) * r1,
+                          cx + std::cos(t1) * r1, cy + std::sin(t1) * r1, kGold);
+                    b.tri(cx + std::cos(t0) * r0, cy + std::sin(t0) * r0, cx + std::cos(t1) * r1, cy + std::sin(t1) * r1,
+                          cx + std::cos(t1) * r0, cy + std::sin(t1) * r0, kGold);
+                }
+            }
+        }
+
+        // Center hub
+        for (int k = 0; k < 36; ++k) {
+            float a0 = twoPi * k / 36, a1 = twoPi * (k + 1) / 36;
+            b.tri(cx, cy, cx + std::cos(a0) * (innerR - 4 * s), cy + std::sin(a0) * (innerR - 4 * s),
+                  cx + std::cos(a1) * (innerR - 4 * s), cy + std::sin(a1) * (innerR - 4 * s), kPanel);
+        }
+        const float cw = b.measure(qm.catLabel, 13 * s);
+        b.text(cx - std::min(cw, innerR * 1.6f) * 0.5f, cy - 20 * s, 13 * s, kGold, qm.catLabel, innerR * 1.6f);
+        if (qm.selectedIndex >= 0 && qm.selectedIndex < n) {
+            const std::string& sn = qm.styles[qm.selectedIndex].name;
+            const float sw = b.measure(sn, 15 * s);
+            b.text(cx - std::min(sw, innerR * 1.7f) * 0.5f, cy + 2 * s, 15 * s, kText, sn, innerR * 1.7f);
+        }
+
+        // Slice labels
+        const float labelR = (innerR + outerR) * 0.52f;
+        const float maxLabelW = (n <= 4) ? 130.f * s : 105.f * s;
+        for (int i = 0; i < n; ++i) {
+            const float midA = -twoPi * 0.25f + (twoPi * i / n);
+            const float lx = cx + std::cos(midA) * labelR;
+            const float ly = cy + std::sin(midA) * labelR;
+            const std::string& nm = qm.styles[i].name;
+            const float tw = std::min(maxLabelW, b.measure(nm, 14 * s));
+            const bool sel = (i == qm.selectedIndex), act = (i == qm.activeStyle);
+            b.text(lx - tw * 0.5f, ly - 8 * s, 14 * s, sel ? kGold : (act ? kGreen : kText), nm, maxLabelW);
+        }
+    }
+
+    if (qm.drawPointer && qm.pointerX >= 0) {
+        const float x = qm.pointerX, y = qm.pointerY;
+        b.tri(x - 1 * s, y - 1 * s, x - 1 * s, y + 24 * s, x + 17 * s, y + 17 * s, 0xFF000000);
+        b.tri(x, y, x, y + 21 * s, x + 14 * s, y + 15 * s, 0xFFFFFFFF);
+    }
+}
+
 } // namespace
+
+int quick_bar_visible_rows(int totalStyles) {
+    return std::max(1, std::min(10, totalStyles));
+}
+
+as::Rect quick_bar_panel_rect(int width, int height, int totalStyles) {
+    const float s = ui_scale(height);
+    const int vis = quick_bar_visible_rows(totalStyles);
+    const float w = std::min(440.f * s, (float)width - 32.f);
+    const float h = 96.f * s + vis * 48.f * s;
+    return { ((float)width - w) * 0.5f, ((float)height - h) * 0.5f, w, h };
+}
+
+int quick_bar_hit_test(int width, int height, int totalStyles, int scroll, float px, float py) {
+    const float s = ui_scale(height);
+    const int vis = quick_bar_visible_rows(totalStyles);
+    const as::Rect p = quick_bar_panel_rect(width, height, totalStyles);
+    if (!p.contains(px, py)) return -1;
+    const float listTop = p.y + 58.f * s;
+    const float rowH = 44.f * s, stepH = 48.f * s;
+    const float rowW = (totalStyles > vis) ? (p.w - 50.f * s) : (p.w - 36.f * s);
+    for (int i = 0; i < vis && scroll + i < totalStyles; ++i) {
+        const as::Rect r = { p.x + 18.f * s, listTop + i * stepH, rowW, rowH };
+        if (r.contains(px, py)) return scroll + i;
+    }
+    return -1;
+}
+
+int quick_wheel_hit_test(int width, int height, int totalStyles, float px, float py) {
+    if (totalStyles <= 0) return -1;
+    const float s = ui_scale(height);
+    const float cx = (float)width * 0.5f, cy = (float)height * 0.5f;
+    const float dx = px - cx, dy = py - cy;
+    const float dist = std::sqrt(dx * dx + dy * dy);
+    if (dist < 40.f * s) return -1;
+    const float twoPi = 6.28318530718f;
+    float ang = std::atan2(dy, dx) + twoPi * 0.25f + (twoPi / (2 * totalStyles));
+    while (ang < 0.f) ang += twoPi;
+    while (ang >= twoPi) ang -= twoPi;
+    int idx = (int)(ang / (twoPi / totalStyles));
+    if (idx < 0) idx = 0;
+    if (idx >= totalStyles) idx = totalStyles - 1;
+    return idx;
+}
+
+bool draw_quick(IDirect3DDevice9* dev, int width, int height, const QuickModel& qm) {
+    if (!dev || qm.kind == QuickOverlayKind::None) return false;
+    if (g_texDev != dev) { release(); g_fontTried = false; g_texDev = dev; }
+    if (!g_tex) {
+        if (g_fontTried) return false;
+        g_fontTried = true;
+        if (!build_font(dev)) { std::snprintf(g_err, sizeof g_err, "font atlas could not be built"); return false; }
+    }
+    Batch b; b.v.reserve(2048);
+    compose_quick(b, width, height, qm);
+    if (b.v.empty()) return true;
+    IDirect3DStateBlock9* sb = nullptr;
+    HRESULT hr = dev->CreateStateBlock(D3DSBT_ALL, &sb);
+    if (FAILED(hr) || !sb) { set_err("CreateStateBlock", hr); return false; }
+    sb->Capture();
+    const bool began = SUCCEEDED(dev->BeginScene());
+    set_states(dev, width, height);
+    hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(b.v.size() / 3), b.v.data(), sizeof(V));
+    const bool ok = SUCCEEDED(hr);
+    if (!ok) set_err("DrawPrimitiveUP", hr);
+    if (began) dev->EndScene();
+    sb->Apply();
+    sb->Release();
+    return ok;
+}
 
 bool draw(IDirect3DDevice9* dev, int width, int height, const Model& m, const as::Layout& layout) {
     if (!dev || !m.cfg || m.cfg->categories.empty()) return false;

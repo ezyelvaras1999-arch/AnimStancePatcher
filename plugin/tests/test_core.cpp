@@ -8,7 +8,7 @@ static const char* kIni =
     "; comment\n[General]\nPlugin=AnimStanceLE.esp\nHotkey=0x40\n\n"
     "[Category.Unarmed]\nLabel=Unarmed\n"
     "Style3=Brawler (For Honor)|0x811\nStyle1=Default (MCO)|0\nStyle2=Unarmed Moveset|0x810\n"
-    "[Category.Dagger]\nStyle1=Only one|0\n"                         // < 2 styles -> ignored
+    "[Category.Dagger]\nStyle1=Only one|0\n"                         // single-style categories are kept
     "[Category.Bow]\nStyle1=A|0x900\nStyle2=B|0x900\n"               // repeated selector -> ignored
     "[Category.OneHandSword]\nLabel=Sword\nStyle1=Base|0\nStyle2=Pad\xC3\xA3o|2080\n";
 
@@ -17,13 +17,13 @@ int main() {
     Config c; std::string err; std::vector<std::string> warn;
     CHECK(parse_config(kIni, c, err, &warn));
     CHECK(c.plugin == "AnimStanceLE.esp" && c.hotkeyScan == 0x40);
-    CHECK(c.categories.size() == 2);                                  // Unarmed + OneHandSword
+    CHECK(c.categories.size() == 4);                                  // Unarmed + Dagger + Bow + OneHandSword
     CHECK(c.categories[0].id == "Unarmed" && c.categories[0].styles.size() == 3);
     CHECK(c.categories[0].styles[0].name == "Default (MCO)" && c.categories[0].styles[0].selectorLocal == 0);   // sorted by StyleN
     CHECK(c.categories[0].styles[1].selectorLocal == 0x810 && c.categories[0].styles[2].selectorLocal == 0x811);
-    CHECK(c.categories[1].label == "Sword" && c.categories[1].styles[1].selectorLocal == 2080);                // decimal ok
-    CHECK(warn.size() == 3);                                           // Dagger: too few; Bow: repeated selector dropped, then too few
-    CHECK(find_category(c, "unarmed") == 0 && find_category(c, "Bow") == -1);
+    CHECK(c.categories[3].label == "Sword" && c.categories[3].styles[1].selectorLocal == 2080);                // decimal ok
+    CHECK(warn.size() == 1);                                           // Bow: repeated selector dropped, 1 style kept
+    CHECK(find_category(c, "unarmed") == 0 && find_category(c, "Bow") == 2);
     { Config d; std::string e; CHECK(!parse_config("[General]\nPlugin=x.esp\n", d, e) && !e.empty()); }
     { Config d; std::string e; std::vector<std::string> w;
       CHECK(parse_config("[Category.A]\nStyle1=ok|0\nStyle2=ok2|0x800\nStyleX=bad|1\nStyle3=nobar\nStyle4=|5\nStyle5=big|0x1000000\n", d, e, &w));
@@ -46,13 +46,13 @@ int main() {
       // [General] in a fragment must not override the base; a broken fragment line only warns
       w.clear(); CHECK(load_config(base, { "[General]\nPlugin=Evil.esp\n[Category.Unarmed]\nnonsense\nStyle3=Z|0x816\n" }, d, e, &w));
       CHECK(d.plugin == "AnimStanceLE.esp" && d.categories[0].styles.size() == 3 && !w.empty());
-      // a fragment alone cannot create a usable category
-      CHECK(load_config(base, { "[Category.Bow]\nStyle1=Only|0x817\n" }, d, e) && d.categories.size() == 1);
+      // a fragment with 1 style creates a usable category (for AA/Bow packs)
+      CHECK(load_config(base, { "[Category.Bow]\nStyle1=Only|0x817\n" }, d, e) && d.categories.size() == 2);
       // order of fragments decides the order of styles
       CHECK(load_config(base, { "[Category.Unarmed]\nStyle1=F1|0x820\n", "[Category.Unarmed]\nStyle1=F2|0x821\n" }, d, e) && d.categories[0].styles[2].name == "F1" && d.categories[0].styles[3].name == "F2"); }
 
     { Config d; std::string e; std::vector<std::string> w;   // the same selector in two categories is refused
-      CHECK(load_config("[Category.A]\nStyle1=a|0\nStyle2=b|0x810\n[Category.B]\nStyle1=c|0\nStyle2=d|2064\n", {}, d, e, &w) && d.categories.size() == 1 && !w.empty()); }
+      CHECK(load_config("[Category.A]\nStyle1=a|0\nStyle2=b|0x810\n[Category.B]\nStyle1=c|0\nStyle2=d|2064\n", {}, d, e, &w) && d.categories.size() == 2 && d.categories[1].styles.size() == 1 && !w.empty()); }
 
     // ---- weapon type -> category
     CHECK(std::string(category_for_weapon_type(0)) == "Unarmed" && std::string(category_for_weapon_type(-1)) == "Unarmed");
@@ -127,14 +127,15 @@ int main() {
 
     // ---- navigation
     { Nav n; std::vector<int> cnt = {3, 2};
-      CHECK(apply_key(n, Key::Down, cnt).kind == ActionKind::None && n.style == 1);
+      CHECK(apply_key(n, Key::Down, cnt).kind == ActionKind::None && n.style == 1 && n.focusCol == 1);
       apply_key(n, Key::Down, cnt); apply_key(n, Key::Down, cnt); CHECK(n.style == 2);          // clamps at the end
       apply_key(n, Key::Up, cnt); apply_key(n, Key::Up, cnt); apply_key(n, Key::Up, cnt); CHECK(n.style == 0);
       apply_key(n, Key::Down, cnt); Action a = apply_key(n, Key::Enter, cnt); CHECK(a.kind == ActionKind::Apply && a.cat == 0 && a.style == 1);
-      apply_key(n, Key::Right, cnt); CHECK(n.cat == 1 && n.style == 0);                           // new category resets the cursor
-      apply_key(n, Key::Right, cnt); CHECK(n.cat == 1);
+      apply_key(n, Key::Left, cnt); CHECK(n.focusCol == 0);                                       // Left switches focus to WEAPON column
+      apply_key(n, Key::Down, cnt); CHECK(n.cat == 1 && n.style == 0);                            // Down in WEAPON column switches category
+      apply_key(n, Key::Down, cnt); CHECK(n.cat == 1);
+      apply_key(n, Key::Right, cnt); CHECK(n.focusCol == 1);                                      // Right switches focus back to STYLE column
       apply_key(n, Key::Down, cnt); apply_key(n, Key::Down, cnt); CHECK(n.style == 1);            // category 1 has 2 styles
-      apply_key(n, Key::Left, cnt); CHECK(n.cat == 0);
       CHECK(apply_key(n, Key::Escape, cnt).kind == ActionKind::Close);
       Nav bad{9, 9}; apply_key(bad, Key::Up, cnt); CHECK(bad.cat == 1 && bad.style <= 1);          // out-of-range state is repaired
       Nav z; CHECK(apply_key(z, Key::Escape, {}).kind == ActionKind::Close && apply_key(z, Key::Enter, {}).kind == ActionKind::None); }

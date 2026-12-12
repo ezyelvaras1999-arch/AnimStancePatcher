@@ -74,6 +74,13 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
             if (!general) continue;
             if (iequals(key, "Plugin")) { if (!val.empty()) general->plugin = val; }
             else if (iequals(key, "Hotkey")) { uint32_t v; if (parse_uint(val, v)) general->hotkeyScan = (int)v; else warn(lineNo, "bad Hotkey"); }
+            else if (iequals(key, "QuickHotkey")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyScan = (int)v; else warn(lineNo, "bad QuickHotkey"); }
+            else if (iequals(key, "QuickMode")) {
+                if (iequals(val, "0") || iequals(val, "toast")) general->quickMode = QuickSwitchMode::ToastCycle;
+                else if (iequals(val, "1") || iequals(val, "bar")) general->quickMode = QuickSwitchMode::QuickBar;
+                else if (iequals(val, "2") || iequals(val, "wheel")) general->quickMode = QuickSwitchMode::QuickWheel;
+                else warn(lineNo, "bad QuickMode");
+            }
         } else if (cur) {
             if (iequals(key, "Label")) { if (!val.empty()) cur->label = val; }
             else if (starts_with_i(key, "Style")) {
@@ -140,7 +147,7 @@ bool load_config(const std::string& baseText, const std::vector<std::string>& fr
         rc.styles = kept;
     }
     for (RawCat& rc : cats) {
-        if (rc.styles.size() < 2) { if (warnings) warnings->push_back("category '" + rc.id + "' needs at least 2 styles; ignored"); continue; }
+        if (rc.styles.empty()) { if (warnings) warnings->push_back("category '" + rc.id + "' has no styles; ignored"); continue; }
         Category c; c.id = rc.id; c.label = rc.label;
         for (const RawStyle& s : rc.styles) c.styles.push_back(s.st);
         out.categories.push_back(c);
@@ -158,6 +165,8 @@ const char* default_ini_text() {
 [General]
 Plugin=AnimStanceLE.esp
 Hotkey=0
+QuickHotkey=62
+QuickMode=0
 )";
 }
 
@@ -351,6 +360,10 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
     l.panel = { px, py, pw, ph };
     l.header = { px, py, pw, 74.f * s };
     l.closeBtn = { px + pw - 50.f * s, py + 18.f * s, 34.f * s, 34.f * s };
+    const float qBtnW = 72.f * s, qBtnH = 26.f * s, qGap = 6.f * s;
+    const float qRight = l.closeBtn.x - 14.f * s;
+    for (int i = 0; i < 3; ++i)
+        l.quickModeBtns[i] = { qRight - (3 - i) * qBtnW - (2 - i) * qGap, py + 22.f * s, qBtnW, qBtnH };
     l.resizeGrip = { px + pw - 26.f * s, py + ph - 26.f * s, 26.f * s, 26.f * s };
 
     const float listTop = py + 96.f * s;
@@ -390,6 +403,8 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
 
 Hit hit_test(const Layout& l, float x, float y) {
     if (l.closeBtn.contains(x, y)) return { HitKind::Close, 0 };
+    for (int i = 0; i < 3; ++i)
+        if (l.quickModeBtns[i].contains(x, y)) return { HitKind::QuickModeBtn, i };
     if (l.resizeGrip.contains(x, y)) return { HitKind::ResizeGrip, 0 };
     if (l.header.contains(x, y)) return { HitKind::HeaderDrag, 0 };
     for (size_t i = 0; i < l.catRows.size(); ++i)
@@ -407,13 +422,35 @@ Action apply_key(Nav& nav, Key key, const std::vector<int>& counts, int visibleR
     nav.cat = std::max(0, std::min(nav.cat, nCat - 1));
     int nStyle = counts[nav.cat];
     nav.style = std::max(0, std::min(nav.style, std::max(0, nStyle - 1)));
+    nav.focusCol = (nav.focusCol == 0) ? 0 : 1;
     switch (key) {
-        case Key::Up:    if (nav.style > 0) --nav.style; break;
-        case Key::Down:  if (nav.style + 1 < nStyle) ++nav.style; break;
-        case Key::Left:  if (nav.cat > 0) { --nav.cat; nav.style = 0; nav.styleScroll = 0; } break;
-        case Key::Right: if (nav.cat + 1 < nCat) { ++nav.cat; nav.style = 0; nav.styleScroll = 0; } break;
-        case Key::Enter: a = { ActionKind::Apply, nav.cat, nav.style }; break;
-        case Key::Escape: a.kind = ActionKind::Close; break;
+        case Key::Up:
+            if (nav.focusCol == 0) {
+                if (nav.cat > 0) { --nav.cat; nav.style = 0; nav.styleScroll = 0; }
+            } else {
+                if (nav.style > 0) --nav.style;
+            }
+            break;
+        case Key::Down:
+            if (nav.focusCol == 0) {
+                if (nav.cat + 1 < nCat) { ++nav.cat; nav.style = 0; nav.styleScroll = 0; }
+            } else {
+                if (nav.style + 1 < nStyle) ++nav.style;
+            }
+            break;
+        case Key::Left:
+            nav.focusCol = 0;
+            break;
+        case Key::Right:
+            nav.focusCol = 1;
+            break;
+        case Key::Enter:
+            if (nav.focusCol == 0) nav.focusCol = 1;
+            else a = { ActionKind::Apply, nav.cat, nav.style };
+            break;
+        case Key::Escape:
+            a.kind = ActionKind::Close;
+            break;
     }
     // Keep cursor visible inside scroll window
     if (nav.cat < nav.catScroll) nav.catScroll = nav.cat;

@@ -16,9 +16,13 @@ struct Category {
     std::string        label;
     std::vector<Style> styles;
 };
+enum class QuickSwitchMode { ToastCycle = 0, QuickBar = 1, QuickWheel = 2 };
+
 struct Config {
     std::string           plugin = "AnimStanceLE.esp";
     int                   hotkeyScan = 0;      // DirectInput scan code that toggles the menu, 0 = none (KHA-OS opens it)
+    int                   quickHotkeyScan = 62; // DirectInput scan code for Quick-Switch (default 62 = F4, 0 = disabled)
+    QuickSwitchMode       quickMode = QuickSwitchMode::ToastCycle;
     std::vector<Category> categories;
 };
 
@@ -56,7 +60,7 @@ struct Rect {
 };
 struct Layout {
     float scale = 1.f;
-    Rect panel, header, catList, styleList, footer, closeBtn, resizeGrip, catScrollBar, styleScrollBar;
+    Rect panel, header, catList, styleList, footer, closeBtn, resizeGrip, catScrollBar, styleScrollBar, quickModeBtns[3];
     std::vector<Rect> catRows, styleRows;
     int catVisible = 0, styleVisible = 0, catScroll = 0, styleScroll = 0, catTotal = 0, styleTotal = 0;
 };
@@ -66,14 +70,14 @@ Layout make_layout(float screenW, float screenH, int catCount, int styleCount, i
                    int catScroll = 0, int styleScroll = 0,
                    float customX = -1.f, float customY = -1.f, float customW = -1.f, float customH = -1.f);
 
-enum class HitKind { None, Category, Style, Close, HeaderDrag, ResizeGrip };
+enum class HitKind { None, Category, Style, Close, HeaderDrag, ResizeGrip, QuickModeBtn };
 struct Hit { HitKind kind = HitKind::None; int index = -1; };
 Hit hit_test(const Layout& l, float x, float y);
 
 // ---- navigation ------------------------------------------------------------------------------------
 enum class Key { Up, Down, Left, Right, Enter, Escape };
 enum class ActionKind { None, Apply, Close };
-struct Nav { int cat = 0; int style = 0; int catScroll = 0; int styleScroll = 0; };
+struct Nav { int cat = 0; int style = 0; int catScroll = 0; int styleScroll = 0; int focusCol = 1; };
 struct Action { ActionKind kind = ActionKind::None; int cat = 0; int style = 0; };
 Action apply_key(Nav& nav, Key key, const std::vector<int>& styleCounts, int visibleRows = kMaxRows);
 

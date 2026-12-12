@@ -135,6 +135,7 @@ public partial class MainWindow : Window
             // English (Default)
             ("en", "Subtitle") => "Drag a mod folder, an OAR/DAR pack, or MO2/Vortex mods folder here.",
             ("en", "Hotkey") => "Menu Hotkey:",
+            ("en", "QuickHotkey") => "Quick Key:",
             ("en", "Language") => "Language:",
             ("en", "HelpBtn") => "? How to Use",
             ("en", "ExpandList") => "Expand List",
@@ -390,6 +391,7 @@ public partial class MainWindow : Window
         _lang = langCode;
         SubtitleText.Text = T("Subtitle");
         HotkeyLabel.Text = T("Hotkey");
+        QuickHotkeyLabel.Text = T("QuickHotkey");
         LanguageLabel.Text = T("Language");
         HelpBtn.Content = T("HelpBtn");
         ExpandListBtn.Content = _isListExpanded ? T("CollapseList") : T("ExpandList");
@@ -543,6 +545,7 @@ public partial class MainWindow : Window
         try
         {
             int hk = 0;
+            int qhk = 62;
             string? ini = FindAnimStanceIniForRead();
             if (ini != null)
             {
@@ -551,23 +554,72 @@ public partial class MainWindow : Window
                     string line = rawLine.Trim();
                     if (line.StartsWith("Hotkey=", StringComparison.OrdinalIgnoreCase) &&
                         int.TryParse(line["Hotkey=".Length..].Trim(), out int val))
-                    {
                         hk = val;
+                    else if (line.StartsWith("QuickHotkey=", StringComparison.OrdinalIgnoreCase) &&
+                             int.TryParse(line["QuickHotkey=".Length..].Trim(), out int qval))
+                        qhk = qval;
+                }
+            }
+            SelectComboTag(HotkeyCombo, hk, 0);
+            SelectComboTag(QuickHotkeyCombo, qhk, 1);
+        }
+        finally { _loadingHotkey = false; }
+    }
+
+    private static void SelectComboTag(ComboBox combo, int value, int fallbackIndex)
+    {
+        foreach (var obj in combo.Items)
+        {
+            if (obj is ComboBoxItem cbi && cbi.Tag is string tag && int.TryParse(tag, out int tval) && tval == value)
+            {
+                combo.SelectedItem = cbi;
+                return;
+            }
+        }
+        combo.SelectedIndex = fallbackIndex;
+    }
+
+    private void QuickHotkeyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingHotkey || QuickHotkeyLabel == null) return;
+        if (QuickHotkeyCombo.SelectedItem is not ComboBoxItem cbi || cbi.Tag is not string tag || !int.TryParse(tag, out int dik))
+            return;
+        WriteIniIntSetting("QuickHotkey", dik);
+    }
+
+    private void WriteIniIntSetting(string key, int val)
+    {
+        try
+        {
+            string iniPath = GetAnimStanceIniWritePath();
+            string? dir = Path.GetDirectoryName(iniPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            if (File.Exists(iniPath))
+            {
+                var lines = File.ReadAllLines(iniPath, Encoding.UTF8).ToList();
+                bool replaced = false;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (lines[i].Trim().StartsWith(key + "=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines[i] = $"{key}={val}";
+                        replaced = true;
                         break;
                     }
                 }
+                if (!replaced) lines.Add($"{key}={val}");
+                File.WriteAllLines(iniPath, lines, new UTF8Encoding(false));
             }
-            foreach (var obj in HotkeyCombo.Items)
+            else
             {
-                if (obj is ComboBoxItem cbi && cbi.Tag is string tag && int.TryParse(tag, out int tval) && tval == hk)
-                {
-                    HotkeyCombo.SelectedItem = cbi;
-                    return;
-                }
+                File.WriteAllText(iniPath,
+                    $"; AnimStance LE - base configuration\n[General]\nPlugin={_registry.PluginName}\nHotkey=0\nQuickHotkey=62\nQuickMode=0\n{key}={val}\n",
+                    new UTF8Encoding(false));
             }
-            HotkeyCombo.SelectedIndex = 0;
+            SetStatus(T("HotkeySaved", val), false);
         }
-        finally { _loadingHotkey = false; }
+        catch { }
     }
 
     private void HotkeyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
