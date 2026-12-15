@@ -6,6 +6,7 @@
 #include "game.h"
 #include "log.h"
 #include "render.h"
+#include <d3d9.h>
 #include <windows.h>
 #include <cstdarg>
 #include <cstdio>
@@ -418,6 +419,212 @@ bool install_input_hook() {
     return true;
 }
 
+
+// ---- 3D Inventory weapon capture (RunicWheel technique, transparent background) -------------------------
+constexpr uintptr_t kDevicePtr             = 0x01BB0928u;
+constexpr uintptr_t kInv3DManagerPtr       = 0x01B2E99Cu;
+constexpr uintptr_t kInventoryMenuVtable   = 0x010E5B90u;
+constexpr uintptr_t kInventoryRender       = 0x00849200u;
+constexpr uintptr_t kInventoryRenderTail   = 0x00849217u;
+constexpr unsigned  kPreviewCacheSize      = 64;
+constexpr unsigned  kPreviewSide           = 256;
+constexpr unsigned  kPreviewInner          = 236;
+
+typedef void (__attribute__((thiscall)) *Inv3DRenderFn)(void* self);
+Inv3DRenderFn      g_origInv3DRender = nullptr;
+volatile LONG      g_invBridgeInstalled = 0;
+
+struct PreviewSlot { uint32_t formId = 0; IDirect3DTexture9* tex = nullptr; };
+PreviewSlot        g_previews[kPreviewCacheSize];
+unsigned           g_previewNext = 0;
+IDirect3DDevice9*  g_previewDev = nullptr;
+IDirect3DSurface9* g_backupSurf = nullptr;
+IDirect3DSurface9* g_captureSurf = nullptr;
+UINT               g_surfW = 0, g_surfH = 0;
+D3DFORMAT          g_surfFmt = D3DFMT_UNKNOWN;
+
+void clear_preview_cache(IDirect3DDevice9* newDev) {
+    if (g_backupSurf)  { g_backupSurf->Release();  g_backupSurf = nullptr; }
+    if (g_captureSurf) { g_captureSurf->Release(); g_captureSurf = nullptr; }
+    for (unsigned i = 0; i < kPreviewCacheSize; ++i) {
+        if (g_previews[i].tex) { g_previews[i].tex->Release(); g_previews[i].tex = nullptr; }
+        g_previews[i].formId = 0;
+    }
+    g_surfW = g_surfH = 0;
+    g_surfFmt = D3DFMT_UNKNOWN;
+    g_previewDev = newDev;
+}
+
+IDirect3DTexture9* find_preview_texture(uint32_t formId) {
+    if (!formId) return nullptr;
+    for (unsigned i = 0; i < kPreviewCacheSize; ++i)
+        if (g_previews[i].formId == formId && g_previews[i].tex) return g_previews[i].tex;
+    return nullptr;
+}
+
+uint32_t active_inventory_weapon_form() {
+    if (!game::readable((const void*)kInv3DManagerPtr, 4)) return 0;
+    uint8_t* mgr = *(uint8_t**)kInv3DManagerPtr;
+    if (!game::readable(mgr, 0xD4)) return 0;
+    const uint32_t count = *(const uint32_t*)(mgr + 0xD0);
+    if (!count || count > 7) return 0;
+    const uint8_t* rows = mgr + 0x44;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t* row = rows + i * 0x14;
+        void* model = *(void* const*)(row + 8);
+        if (!model || !game::readable(model, 4)) continue;
+        for (unsigned off = 0; off <= 4; off += 4) {
+            uint8_t* form = *(uint8_t* const*)(row + off);
+            if (form && game::readable(form, 0x14) && form[0x12] == 0x29) {
+                return *(const uint32_t*)(form + 0x0C);
+            }
+        }
+    }
+    return 0;
+}
+
+bool ensure_capture_surfaces(IDirect3DDevice9* dev, const D3DSURFACE_DESC& desc) {
+    if (g_previewDev != dev) clear_preview_cache(dev);
+    if (g_backupSurf && g_captureSurf && g_surfW == desc.Width && g_surfH == desc.Height && g_surfFmt == desc.Format)
+        return true;
+    if (g_backupSurf)  { g_backupSurf->Release();  g_backupSurf = nullptr; }
+    if (g_captureSurf) { g_captureSurf->Release(); g_captureSurf = nullptr; }
+    if (FAILED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &g_backupSurf, nullptr)) || !g_backupSurf)
+        return false;
+    if (FAILED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &g_captureSurf, nullptr)) || !g_captureSurf) {
+        g_backupSurf->Release(); g_backupSurf = nullptr; return false;
+    }
+    g_surfW = desc.Width; g_surfH = desc.Height; g_surfFmt = desc.Format;
+    return true;
+}
+
+void cache_captured_weapon(IDirect3DDevice9* dev, uint32_t formId) {
+    if (!dev || !g_captureSurf || !formId || g_surfW == 0 || g_surfH == 0) return;
+    if (g_surfFmt != D3DFMT_A8R8G8B8 && g_surfFmt != D3DFMT_X8R8G8B8) return;
+    D3DLOCKED_RECT src{};
+    if (FAILED(g_captureSurf->LockRect(&src, nullptr, D3DLOCK_READONLY)) || !src.pBits || src.Pitch < (INT)(g_surfW * 4)) {
+        if (src.pBits) g_captureSurf->UnlockRect();
+        return;
+    }
+    UINT minX = g_surfW, minY = g_surfH, maxX = 0, maxY = 0, visible = 0;
+    for (UINT y = 0; y < g_surfH; ++y) {
+        const uint8_t* row = (const uint8_t*)src.pBits + y * (size_t)src.Pitch;
+        for (UINT x = 0; x < g_surfW; ++x) {
+            const uint8_t* px = row + x * 4; // BGRA
+            const int dR = 255 - (int)px[2], dG = (int)px[1], dB = 255 - (int)px[0];
+            const int diff = std::max(dR, std::max(dG, dB));
+            if (diff > 4) {
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+                ++visible;
+            }
+        }
+    }
+    if (visible < 48 || minX >= maxX || minY >= maxY) {
+        g_captureSurf->UnlockRect();
+        return;
+    }
+
+    IDirect3DTexture9* tex = nullptr;
+    if (FAILED(dev->CreateTexture(kPreviewSide, kPreviewSide, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) || !tex) {
+        g_captureSurf->UnlockRect();
+        return;
+    }
+    D3DLOCKED_RECT dst{};
+    if (FAILED(tex->LockRect(0, &dst, nullptr, 0)) || !dst.pBits || dst.Pitch < (INT)(kPreviewSide * 4)) {
+        if (dst.pBits) tex->UnlockRect(0);
+        tex->Release();
+        g_captureSurf->UnlockRect();
+        return;
+    }
+    for (unsigned y = 0; y < kPreviewSide; ++y)
+        std::memset((uint8_t*)dst.pBits + y * (size_t)dst.Pitch, 0, kPreviewSide * 4);
+
+    const unsigned cropW = maxX - minX + 1, cropH = maxY - minY + 1;
+    const float sc = (cropW > cropH) ? ((float)kPreviewInner / cropW) : ((float)kPreviewInner / cropH);
+    const unsigned outW = std::max(1u, std::min(kPreviewSide, (unsigned)(cropW * sc + 0.5f)));
+    const unsigned outH = std::max(1u, std::min(kPreviewSide, (unsigned)(cropH * sc + 0.5f)));
+    const unsigned offX = (kPreviewSide - outW) / 2, offY = (kPreviewSide - outH) / 2;
+
+    for (unsigned y = 0; y < outH; ++y) {
+        const unsigned sy = std::min(g_surfH - 1, (unsigned)(minY + (unsigned)((float)y / sc)));
+        const uint8_t* srow = (const uint8_t*)src.pBits + sy * (size_t)src.Pitch;
+        uint8_t* drow = (uint8_t*)dst.pBits + (offY + y) * (size_t)dst.Pitch;
+        for (unsigned x = 0; x < outW; ++x) {
+            const unsigned sx = std::min(g_surfW - 1, (unsigned)(minX + (unsigned)((float)x / sc)));
+            const uint8_t* s = srow + sx * 4;
+            uint8_t* d = drow + (offX + x) * 4;
+            const int dR = 255 - (int)s[2], dG = (int)s[1], dB = 255 - (int)s[0];
+            const int diff = std::max(dR, std::max(dG, dB));
+            if (diff <= 4) { d[0] = d[1] = d[2] = d[3] = 0; continue; }
+            const int a = std::min(255, diff * 4);
+            d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = (uint8_t)a;
+        }
+    }
+    tex->UnlockRect(0);
+    g_captureSurf->UnlockRect();
+
+    int slot = -1;
+    for (unsigned i = 0; i < kPreviewCacheSize; ++i)
+        if (!g_previews[i].formId) { slot = (int)i; break; }
+    if (slot < 0) slot = (int)(g_previewNext++ % kPreviewCacheSize);
+    if (g_previews[slot].tex) g_previews[slot].tex->Release();
+    g_previews[slot].formId = formId;
+    g_previews[slot].tex = tex;
+    aslog("preview: cached 3D weapon texture for FormID %08X", formId);
+}
+
+void __attribute__((thiscall)) inventory3d_render_bridge(void* self) {
+    if (!g_origInv3DRender) return;
+    IDirect3DDevice9* dev = g_previewDev;
+    if (!dev && game::readable((const void*)kDevicePtr, 4)) dev = *(IDirect3DDevice9**)kDevicePtr;
+    const uint32_t formId = active_inventory_weapon_form();
+    if (formId && dev && !find_preview_texture(formId)) {
+        IDirect3DSurface9* back = nullptr;
+        if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) && back) {
+            D3DSURFACE_DESC desc{};
+            if (SUCCEEDED(back->GetDesc(&desc)) && ensure_capture_surfaces(dev, desc)) {
+                if (SUCCEEDED(dev->GetRenderTargetData(back, g_backupSurf)) &&
+                    SUCCEEDED(dev->ColorFill(back, nullptr, 0xFFFF00FFu))) {
+                    g_origInv3DRender(self);
+                    dev->GetRenderTargetData(back, g_captureSurf);
+                    dev->UpdateSurface(g_backupSurf, nullptr, back, nullptr);
+                    cache_captured_weapon(dev, formId);
+                    back->Release();
+                    return;
+                }
+            }
+            back->Release();
+        }
+    }
+    g_origInv3DRender(self);
+}
+
+void install_inventory_render_bridge() {
+    if (g_invBridgeInstalled) return;
+    void** vt = (void**)kInventoryMenuVtable;
+    if (!game::readable(vt, 7 * sizeof(void*)) || vt[6] != (void*)kInventoryRender) return;
+    const uint8_t expected[17] = { 0x8B,0x49,0x08,0x85,0xC9,0x74,0x15,0x8B,0x01,0x8B,0x90,0x98,0x00,0x00,0x00,0xFF,0xD2 };
+    const uint8_t* fn = (const uint8_t*)kInventoryRender;
+    if (!game::readable(fn, 29) || std::memcmp(fn, expected, sizeof(expected)) != 0) return;
+    uint8_t* site = (uint8_t*)kInventoryRenderTail;
+    if (!game::readable(site, 5) || site[0] != 0xE9) return;
+    const int32_t oldRel = *(const int32_t*)(site + 1);
+    void* target = (void*)(site + 5 + oldRel);
+    if (!game::readable(target, 1)) return;
+    g_origInv3DRender = (Inv3DRenderFn)target;
+    DWORD old = 0;
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) { g_origInv3DRender = nullptr; return; }
+    *(int32_t*)(site + 1) = (int32_t)((uintptr_t)&inventory3d_render_bridge - ((uintptr_t)site + 5));
+    DWORD unused = 0;
+    VirtualProtect(site, 5, old, &unused);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    InterlockedExchange(&g_invBridgeInstalled, 1);
+    aslog("preview: InventoryMenu 3D capture bridge installed");
+}
+
 // ---- SKSE messages ---------------------------------------------------------------------------------------
 void on_message(SKSEMessage* m) {
     switch (m->type) {
@@ -425,6 +632,7 @@ void on_message(SKSEMessage* m) {
         case kMsg_DataLoaded:
             load_config();
             if (g_cfgOk) { game::init(&g_cfg); game::request_refresh(); }
+            install_inventory_render_bridge();
             break;
         case kMsg_PostLoadGame:
             aslog("PostLoadGame: load %s", m->data ? "succeeded" : "FAILED");
@@ -499,6 +707,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
     if ((!g_open && !g_quickOpen) || !device || width < 640 || height < 480 || !g_cfgOk) return;
     UiLock l;
     g_w = width; g_h = height;
+    if (g_previewDev != (IDirect3DDevice9*)device) clear_preview_cache((IDirect3DDevice9*)device);
     const DWORD now = GetTickCount();
     if (g_verifyAt && (int)(now - g_verifyAt) >= 0) { g_verifyAt = 0; game::request_refresh(true); }
     const game::Snapshot snap = game::snapshot();
@@ -538,6 +747,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
         qm.catId = g_cfg.categories[g_quickCat].id;
         qm.catLabel = g_cfg.categories[g_quickCat].label;
         qm.weaponName = snap.weaponName;
+        qm.previewTex = find_preview_texture(snap.weaponFormId);
         qm.styles = g_cfg.categories[g_quickCat].styles;
         qm.activeStyle = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;
         qm.selectedIndex = g_quickSel;

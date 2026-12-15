@@ -306,14 +306,7 @@ void draw_sword_shape(Batch& b, float cx, float cy, float s, float scaleLen, flo
 }
 
 void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string& catId) {
-    // Backdrop circle
     const float twoPi = 6.28318530718f;
-    const float rBg = 92.f * s;
-    for (int k = 0; k < 32; ++k) {
-        float a0 = twoPi * k / 32, a1 = twoPi * (k + 1) / 32;
-        b.tri(cx, cy, cx + std::cos(a0) * rBg, cy + std::sin(a0) * rBg,
-              cx + std::cos(a1) * rBg, cy + std::sin(a1) * rBg, 0x801B2638);
-    }
     const DWORD steel = 0xFFD0D8E0, wood = 0xFF6B4426;
     const bool isDual = catId.find("Dual") != std::string::npos;
     const bool hasShield = catId.find("Shield") != std::string::npos;
@@ -419,21 +412,27 @@ void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
         const float leftX = ((float)width - totalW) * 0.5f;
         const float topY = ((float)height - listH) * 0.5f;
 
-        // Left: Equipped Weapon Render Card
-        b.rect(leftX - 6 * s, topY - 6 * s, cardW + 12 * s, listH + 12 * s, 0x66000000);
-        b.rect(leftX, topY, cardW, listH, kPanel);
-        b.frame(leftX, topY, cardW, listH, 2 * s, kPanelEdge);
-        b.text(leftX + 18 * s, topY + 14 * s, 13 * s, kDim, "EQUIPPED WEAPON");
-        draw_weapon_render(b, leftX + cardW * 0.5f, topY + listH * 0.42f, s, qm.catId);
+        // Left: Transparent Equipped Weapon Render (no box/square behind it)
+        if (!qm.previewTex) {
+            draw_weapon_render(b, leftX + cardW * 0.5f, topY + listH * 0.40f, s * 1.15f, qm.catId);
+        }
         const std::string& wName = qm.weaponName.empty() ? qm.catLabel : qm.weaponName;
-        const float wnW = std::min(cardW - 28 * s, b.measure(wName, 20 * s));
-        b.text(leftX + (cardW - wnW) * 0.5f, topY + listH - 86 * s, 20 * s, kGold, wName, cardW - 28 * s);
-        const float clW = std::min(cardW - 28 * s, b.measure(qm.catLabel, 14 * s));
-        b.text(leftX + (cardW - clW) * 0.5f, topY + listH - 58 * s, 14 * s, kDim, qm.catLabel, cardW - 28 * s);
+        const float wnW = std::min(cardW - 12 * s, b.measure(wName, 21 * s));
+        const float wnX = leftX + (cardW - wnW) * 0.5f, wnY = topY + listH - 84 * s;
+        b.text(wnX + 1.5f * s, wnY + 1.5f * s, 21 * s, 0xDD000000, wName, cardW - 12 * s);
+        b.text(wnX, wnY, 21 * s, kGold, wName, cardW - 12 * s);
+
+        const float clW = std::min(cardW - 12 * s, b.measure(qm.catLabel, 14 * s));
+        const float clX = leftX + (cardW - clW) * 0.5f, clY = topY + listH - 56 * s;
+        b.text(clX + 1.f * s, clY + 1.f * s, 14 * s, 0xDD000000, qm.catLabel, cardW - 12 * s);
+        b.text(clX, clY, 14 * s, kText, qm.catLabel, cardW - 12 * s);
+
         if (qm.activeStyle >= 0 && qm.activeStyle < total) {
             const std::string actTxt = "Active: " + qm.styles[qm.activeStyle].name;
-            const float acW = std::min(cardW - 28 * s, b.measure(actTxt, 13 * s));
-            b.text(leftX + (cardW - acW) * 0.5f, topY + listH - 34 * s, 13 * s, kGreen, actTxt, cardW - 28 * s);
+            const float acW = std::min(cardW - 12 * s, b.measure(actTxt, 13 * s));
+            const float acX = leftX + (cardW - acW) * 0.5f, acY = topY + listH - 34 * s;
+            b.text(acX + 1.f * s, acY + 1.f * s, 13 * s, 0xDD000000, actTxt, cardW - 12 * s);
+            b.text(acX, acY, 13 * s, kGreen, actTxt, cardW - 12 * s);
         }
 
         // Right: Style List for Equipped Weapon
@@ -667,8 +666,31 @@ bool draw_quick(IDirect3DDevice9* dev, int width, int height, const QuickModel& 
     const bool began = SUCCEEDED(dev->BeginScene());
     set_states(dev, width, height);
     hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(b.v.size() / 3), b.v.data(), sizeof(V));
-    const bool ok = SUCCEEDED(hr);
+    bool ok = SUCCEEDED(hr);
     if (!ok) set_err("DrawPrimitiveUP", hr);
+    if (ok && qm.kind == QuickOverlayKind::Showcase && qm.previewTex) {
+        const float s = ui_scale(height);
+        const int vis = quick_bar_visible_rows((int)qm.styles.size());
+        const float listH = std::max(260.f * s, vis * 46.f * s + 100.f * s);
+        const float cardW = 300.f * s, listW = 410.f * s, gap = 22.f * s;
+        const float leftX = ((float)width - (cardW + gap + listW)) * 0.5f;
+        const float topY = ((float)height - listH) * 0.5f;
+        const float side = std::min(cardW - 16.f * s, listH - 104.f * s);
+        const float px0 = leftX + (cardW - side) * 0.5f - .5f;
+        const float py0 = topY + (listH - 96.f * s - side) * 0.5f - .5f;
+        const float px1 = px0 + side, py1 = py0 + side;
+        const V pv[6] = {
+            { px0, py0, 0.f, 1.f, 0xFFFFFFFFu, 0.f, 0.f },
+            { px1, py0, 0.f, 1.f, 0xFFFFFFFFu, 1.f, 0.f },
+            { px1, py1, 0.f, 1.f, 0xFFFFFFFFu, 1.f, 1.f },
+            { px0, py0, 0.f, 1.f, 0xFFFFFFFFu, 0.f, 0.f },
+            { px1, py1, 0.f, 1.f, 0xFFFFFFFFu, 1.f, 1.f },
+            { px0, py1, 0.f, 1.f, 0xFFFFFFFFu, 0.f, 1.f },
+        };
+        dev->SetTexture(0, qm.previewTex);
+        hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, pv, sizeof(V));
+        if (FAILED(hr)) { ok = false; set_err("DrawPrimitiveUP(preview)", hr); }
+    }
     if (began) dev->EndScene();
     sb->Apply();
     sb->Release();

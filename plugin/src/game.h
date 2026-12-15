@@ -11,6 +11,7 @@ struct Snapshot {
     as::LeftHandKind leftHand = as::LeftHandKind::Empty;
     as::WeaponKeywordKind rightKeyword = as::WeaponKeywordKind::None;
     as::WeaponKeywordKind leftKeyword  = as::WeaponKeywordKind::None;
+    uint32_t weaponFormId = 0;
     std::string weaponName;
     bool nativesOk = false;                  // function signatures matched this executable
     bool pluginLoaded = false;               // the selector plugin is in the load order

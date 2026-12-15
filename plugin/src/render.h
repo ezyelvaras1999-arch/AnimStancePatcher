@@ -5,6 +5,7 @@
 #include <vector>
 
 struct IDirect3DDevice9;
+struct IDirect3DTexture9;
 
 namespace ui {
 
@@ -29,6 +30,7 @@ struct QuickModel {
     std::string              catId;
     std::string              catLabel;
     std::string              weaponName;
+    IDirect3DTexture9*       previewTex = nullptr;
     std::vector<as::Style>   styles;
     int                      activeStyle = 0;
     int                      selectedIndex = 0;

@@ -97,11 +97,12 @@ std::string read_form_name(void* form) {
 
 void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
                 as::WeaponKeywordKind& outRightKw, as::WeaponKeywordKind& outLeftKw,
-                std::string& outWeaponName) {
+                uint32_t& outWeaponFormId, std::string& outWeaponName) {
     outRightType = -1;
     outLeft = as::LeftHandKind::Empty;
     outRightKw = as::WeaponKeywordKind::None;
     outLeftKw = as::WeaponKeywordKind::None;
+    outWeaponFormId = 0;
     outWeaponName.clear();
     void* process = *(void**)((uint8_t*)p + 0x88);                      // Actor::processManager
     if (!readable(process, 0x70)) return;
@@ -115,6 +116,7 @@ void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
         else {
             outRightType = *((uint8_t*)right + 0xC0 + 0x31);             // TESObjectWEAP::gameData.type
             outRightKw = read_weapon_keyword(right);
+            outWeaponFormId = *(uint32_t*)((uint8_t*)right + 0x0C);
             outWeaponName = read_form_name(right);
         }
     }
@@ -178,7 +180,7 @@ void do_refresh(bool verify) {
     s.pluginLoaded = g_modIndex >= 0;
     s.present.resize(g_cfg->categories.size());
     void* p = g_ok ? player() : nullptr;
-    if (p) read_hands(p, s.weaponType, s.leftHand, s.rightKeyword, s.leftKeyword, s.weaponName);
+    if (p) read_hands(p, s.weaponType, s.leftHand, s.rightKeyword, s.leftKeyword, s.weaponFormId, s.weaponName);
     for (size_t c = 0; c < g_cfg->categories.size(); ++c) {
         const as::Category& cat = g_cfg->categories[c];
         s.present[c].assign(cat.styles.size(), false);
