@@ -11,6 +11,7 @@ struct Snapshot {
     as::LeftHandKind leftHand = as::LeftHandKind::Empty;
     as::WeaponKeywordKind rightKeyword = as::WeaponKeywordKind::None;
     as::WeaponKeywordKind leftKeyword  = as::WeaponKeywordKind::None;
+    std::string weaponName;
     bool nativesOk = false;                  // function signatures matched this executable
     bool pluginLoaded = false;               // the selector plugin is in the load order
     std::vector<std::vector<bool>> present;  // [category][style]: the style's selector is on the player
@@ -26,6 +27,8 @@ Result   last_result();
 
 void request_refresh(bool verify = false);
 void request_switch(int cat, int style);
+void set_slow_time(bool active, int percent);
+void request_time_sync(bool active, int percent);
 
 bool readable(const void* p, unsigned n);
 

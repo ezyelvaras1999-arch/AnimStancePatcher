@@ -16,13 +16,14 @@ struct Category {
     std::string        label;
     std::vector<Style> styles;
 };
-enum class QuickSwitchMode { ToastCycle = 0, QuickBar = 1, QuickWheel = 2 };
+enum class QuickSwitchMode { Showcase = 0, QuickBar = 1, QuickWheel = 2 };
 
 struct Config {
     std::string           plugin = "AnimStanceLE.esp";
     int                   hotkeyScan = 0;      // DirectInput scan code that toggles the menu, 0 = none (KHA-OS opens it)
     int                   quickHotkeyScan = 62; // DirectInput scan code for Quick-Switch (default 62 = F4, 0 = disabled)
-    QuickSwitchMode       quickMode = QuickSwitchMode::ToastCycle;
+    QuickSwitchMode       quickMode = QuickSwitchMode::Showcase;
+    int                   slowTimePercent = 20; // 1..100; slow-mo speed while quick menu is open
     std::vector<Category> categories;
 };
 
@@ -83,6 +84,8 @@ Action apply_key(Nav& nav, Key key, const std::vector<int>& styleCounts, int vis
 
 bool key_from_dik(uint32_t scan, Key& out);
 bool key_from_pad(uint32_t mask, Key& out);
+bool quick_key_from_dik(uint32_t scan, Key& out);
+bool quick_key_from_pad(uint32_t mask, Key& out);
 
 // ---- text ------------------------------------------------------------------------------------------
 std::vector<uint32_t> utf8_to_latin1(const std::string& s);

@@ -76,10 +76,15 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
             else if (iequals(key, "Hotkey")) { uint32_t v; if (parse_uint(val, v)) general->hotkeyScan = (int)v; else warn(lineNo, "bad Hotkey"); }
             else if (iequals(key, "QuickHotkey")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyScan = (int)v; else warn(lineNo, "bad QuickHotkey"); }
             else if (iequals(key, "QuickMode")) {
-                if (iequals(val, "0") || iequals(val, "toast")) general->quickMode = QuickSwitchMode::ToastCycle;
+                if (iequals(val, "0") || iequals(val, "showcase") || iequals(val, "toast")) general->quickMode = QuickSwitchMode::Showcase;
                 else if (iequals(val, "1") || iequals(val, "bar")) general->quickMode = QuickSwitchMode::QuickBar;
                 else if (iequals(val, "2") || iequals(val, "wheel")) general->quickMode = QuickSwitchMode::QuickWheel;
                 else warn(lineNo, "bad QuickMode");
+            }
+            else if (iequals(key, "SlowTimePercent")) {
+                uint32_t v;
+                if (parse_uint(val, v) && v >= 1 && v <= 100) general->slowTimePercent = (int)v;
+                else warn(lineNo, "bad SlowTimePercent (1-100)");
             }
         } else if (cur) {
             if (iequals(key, "Label")) { if (!val.empty()) cur->label = val; }
@@ -167,6 +172,7 @@ Plugin=AnimStanceLE.esp
 Hotkey=0
 QuickHotkey=62
 QuickMode=0
+SlowTimePercent=20
 )";
 }
 
@@ -487,6 +493,21 @@ bool key_from_pad(uint32_t m, Key& out) {
         case 0x2000: out = Key::Escape; return true;  // B
         default: return false;
     }
+}
+bool quick_key_from_dik(uint32_t scan, Key& out) {
+    if (key_from_dik(scan, out)) return true;
+    switch (scan) {
+        case 17: out = Key::Up; return true;     // W
+        case 31: out = Key::Down; return true;   // S
+        case 18: out = Key::Enter; return true;  // E
+        case 57: out = Key::Enter; return true;  // Space
+        default: return false;
+    }
+}
+bool quick_key_from_pad(uint32_t m, Key& out) {
+    if (key_from_pad(m, out)) return true;
+    if (m == 0x0010) { out = Key::Enter; return true; } // START
+    return false;
 }
 
 std::vector<uint32_t> utf8_to_latin1(const std::string& s) {

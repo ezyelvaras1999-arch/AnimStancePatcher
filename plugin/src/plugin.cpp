@@ -32,8 +32,9 @@ bool             g_cfgOk = false;
 volatile LONG    g_open = 0, g_quickOpen = 0, g_hosted = 0, g_inputInstalled = 0;
 as::Nav          g_nav;
 int              g_quickCat = 0, g_quickSel = 0, g_quickScroll = 0;
-DWORD            g_quickOpenedAt = 0, g_lastWheelTick = 0, g_toastUntil = 0;
-std::string      g_toastTitle, g_toastSub;
+DWORD            g_quickOpenedAt = 0, g_lastWheelTick = 0;
+uint32_t         g_openSnapSeq = 0;
+bool             g_pendingSnapSync = false;
 as::Hit          g_hover;
 float            g_px = -1.f, g_py = -1.f;
 int              g_w = 0, g_h = 0;                   // last back-buffer size
@@ -177,16 +178,46 @@ void scroll_main_by(int step) {
     }
 }
 
-void close_quick() {
-    InterlockedExchange(&g_quickOpen, 0);
+void close_quick(bool fromGameThread = false) {
+    if (!InterlockedExchange(&g_quickOpen, 0)) return;
+    if (fromGameThread) game::set_slow_time(false, g_cfg.slowTimePercent);
+    else game::request_time_sync(false, g_cfg.slowTimePercent);
+}
+
+void sync_nav_to_snapshot(const game::Snapshot& s) {
+    const std::vector<int> cur = current_styles(s);
+    const int eq = equipped_category(s);
+    if (g_open) {
+        g_nav.cat = eq >= 0 ? eq : 0;
+        g_nav.style = g_nav.cat < (int)cur.size() ? cur[g_nav.cat] : 0;
+        const as::Layout lay = current_layout();
+        const int vis = std::max(1, lay.styleVisible);
+        g_nav.catScroll = std::max(0, std::min(g_nav.cat - vis + 1, std::max(0, (int)g_cfg.categories.size() - vis)));
+        if (g_nav.cat < g_nav.catScroll) g_nav.catScroll = g_nav.cat;
+        const int sc = g_nav.cat < (int)g_cfg.categories.size() ? (int)g_cfg.categories[g_nav.cat].styles.size() : 0;
+        g_nav.styleScroll = std::max(0, std::min(g_nav.style - vis + 1, std::max(0, sc - vis)));
+        if (g_nav.style < g_nav.styleScroll) g_nav.styleScroll = g_nav.style;
+    }
+    if (g_quickOpen) {
+        g_quickCat = eq >= 0 ? eq : 0;
+        if (g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) {
+            const int sc = (int)g_cfg.categories[g_quickCat].styles.size();
+            g_quickSel = (g_quickCat < (int)cur.size()) ? cur[g_quickCat] : 0;
+            const int vis = ui::quick_bar_visible_rows(sc);
+            g_quickScroll = std::max(0, std::min(g_quickSel - vis + 1, std::max(0, sc - vis)));
+            if (g_quickSel < g_quickScroll) g_quickScroll = g_quickSel;
+        }
+    }
 }
 
 void open_menu() {
     if (!g_cfgOk) return;
     UiLock l;
-    close_quick();
+    close_quick(false);
     g_nav.focusCol = 1;
     const game::Snapshot s = game::snapshot();
+    g_openSnapSeq = s.seq;
+    g_pendingSnapSync = true;
     const std::vector<int> cur = current_styles(s);
     const int eq = equipped_category(s);
     g_nav.cat = eq >= 0 ? eq : 0;
@@ -225,29 +256,17 @@ void choose(int cat, int style) {
 }
 
 void trigger_quick() {
-    if (!g_cfgOk) return;
+    if (!g_cfgOk || g_cfg.categories.empty()) return;
     UiLock l;
-    if (g_quickOpen) { close_quick(); return; }
+    if (g_quickOpen) { close_quick(true); return; }
     const game::Snapshot s = game::snapshot();
-    const int eq = equipped_category(s);
-    if (eq < 0 || eq >= (int)g_cfg.categories.size() || g_cfg.categories[eq].styles.empty()) {
-        g_toastTitle = "AnimStance";
-        g_toastSub = "No styles for equipped weapon";
-        g_toastUntil = GetTickCount() + 1800;
-        return;
-    }
+    g_openSnapSeq = s.seq;
+    g_pendingSnapSync = true;
+    int eq = equipped_category(s);
+    if (eq < 0 || eq >= (int)g_cfg.categories.size()) eq = 0;
     const std::vector<int> cur = current_styles(s);
     const int curIdx = (eq < (int)cur.size()) ? cur[eq] : 0;
     const as::Category& cat = g_cfg.categories[eq];
-
-    if (g_cfg.quickMode == as::QuickSwitchMode::ToastCycle) {
-        const int nextIdx = (curIdx + 1) % (int)cat.styles.size();
-        choose(eq, nextIdx);
-        g_toastTitle = cat.label;
-        g_toastSub = cat.styles[nextIdx].name + " (" + std::to_string(nextIdx + 1) + "/" + std::to_string(cat.styles.size()) + ")";
-        g_toastUntil = GetTickCount() + 2400;
-        return;
-    }
 
     g_quickCat = eq;
     g_quickSel = curIdx;
@@ -257,6 +276,7 @@ void trigger_quick() {
     g_quickOpenedAt = GetTickCount();
     g_px = g_py = -1.f;
     InterlockedExchange(&g_quickOpen, 1);
+    game::set_slow_time(true, g_cfg.slowTimePercent);
     game::request_refresh();
 }
 
@@ -277,10 +297,10 @@ void on_quick_key(as::Key key) {
             break;
         case as::Key::Enter:
             choose(g_quickCat, g_quickSel);
-            close_quick();
+            close_quick(true);
             return;
         case as::Key::Escape:
-            close_quick();
+            close_quick(true);
             return;
     }
     if (g_quickSel < g_quickScroll) g_quickScroll = g_quickSel;
@@ -313,7 +333,7 @@ void handle_event(const InputEvent* e) {
         if ((GetTickCount() - g_quickOpenedAt) > 160) {
             UiLock l;
             if (g_quickSel >= 0) choose(g_quickCat, g_quickSel);
-            close_quick();
+            close_quick(true);
         }
         return;
     }
@@ -338,15 +358,17 @@ void handle_event(const InputEvent* e) {
     if (e->device != kDevice_Keyboard && e->device != kDevice_Gamepad) return;
     if (e->device == kDevice_Keyboard && g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) {
         if (g_open) close_menu();
-        else { close_quick(); open_menu(); }
+        else { close_quick(true); open_menu(); }
         return;
     }
     if (g_quickOpen && e->device == kDevice_Keyboard && g_cfg.quickHotkeyScan && b->scan == (uint32_t)g_cfg.quickHotkeyScan) {
-        close_quick();
+        close_quick(true);
         return;
     }
     as::Key k;
-    const bool mapped = e->device == kDevice_Keyboard ? as::key_from_dik(b->scan, k) : as::key_from_pad(b->scan, k);
+    const bool mapped = g_quickOpen
+        ? (e->device == kDevice_Keyboard ? as::quick_key_from_dik(b->scan, k) : as::quick_key_from_pad(b->scan, k))
+        : (e->device == kDevice_Keyboard ? as::key_from_dik(b->scan, k) : as::key_from_pad(b->scan, k));
     if (mapped) {
         if (g_open) on_key(k);
         else if (g_quickOpen) on_quick_key(k);
@@ -406,9 +428,10 @@ void on_message(SKSEMessage* m) {
             break;
         case kMsg_PostLoadGame:
             aslog("PostLoadGame: load %s", m->data ? "succeeded" : "FAILED");
+            close_quick(false);
             if (m->data) game::request_refresh();
             break;
-        case kMsg_NewGame: game::request_refresh(); break;
+        case kMsg_NewGame: close_quick(false); game::request_refresh(); break;
         default: break;
     }
 }
@@ -473,15 +496,16 @@ KHAOS_ABI bool KHAOS_IsMenuOpen() { return (g_open != 0) || (g_quickOpen != 0); 
 
 KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height) {
     (void)hwnd;
-    if (!device || width < 640 || height < 480 || !g_cfgOk) return;
-    const DWORD nowTick = GetTickCount();
-    const bool showToast = (!g_open && !g_quickOpen && g_toastUntil != 0 && (int)(g_toastUntil - nowTick) > 0);
-    if (!g_open && !g_quickOpen && !showToast) return;
+    if ((!g_open && !g_quickOpen) || !device || width < 640 || height < 480 || !g_cfgOk) return;
     UiLock l;
     g_w = width; g_h = height;
     const DWORD now = GetTickCount();
     if (g_verifyAt && (int)(now - g_verifyAt) >= 0) { g_verifyAt = 0; game::request_refresh(true); }
     const game::Snapshot snap = game::snapshot();
+    if (g_pendingSnapSync && snap.seq != g_openSnapSeq) {
+        g_pendingSnapSync = false;
+        sync_nav_to_snapshot(snap);
+    }
     const game::Result res = game::last_result();
     if (res.seq != g_seenResult) {
         g_seenResult = res.seq;
@@ -509,8 +533,11 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
         drawOk = ui::draw((IDirect3DDevice9*)device, width, height, m, layout);
     } else if (g_quickOpen && g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) {
         ui::QuickModel qm;
-        qm.kind = (g_cfg.quickMode == as::QuickSwitchMode::QuickWheel) ? ui::QuickOverlayKind::QuickWheel : ui::QuickOverlayKind::QuickBar;
+        qm.kind = (g_cfg.quickMode == as::QuickSwitchMode::QuickWheel) ? ui::QuickOverlayKind::QuickWheel
+                : ((g_cfg.quickMode == as::QuickSwitchMode::QuickBar) ? ui::QuickOverlayKind::QuickBar : ui::QuickOverlayKind::Showcase);
+        qm.catId = g_cfg.categories[g_quickCat].id;
         qm.catLabel = g_cfg.categories[g_quickCat].label;
+        qm.weaponName = snap.weaponName;
         qm.styles = g_cfg.categories[g_quickCat].styles;
         qm.activeStyle = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;
         qm.selectedIndex = g_quickSel;
@@ -518,12 +545,6 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
         qm.drawPointer = m.drawPointer;
         qm.pointerX = g_px >= 0 ? g_px : width * 0.5f;
         qm.pointerY = g_py >= 0 ? g_py : height * 0.5f;
-        drawOk = ui::draw_quick((IDirect3DDevice9*)device, width, height, qm);
-    } else if (showToast) {
-        ui::QuickModel qm;
-        qm.kind = ui::QuickOverlayKind::Toast;
-        qm.toastTitle = g_toastTitle;
-        qm.toastSub = g_toastSub;
         drawOk = ui::draw_quick((IDirect3DDevice9*)device, width, height, qm);
     }
     if (drawOk) {
@@ -592,14 +613,16 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                     if (idx >= 0) g_quickSel = idx;
                     if (msg == 0x0201) {
                         if (idx >= 0) choose(g_quickCat, idx);
-                        close_quick();
+                        close_quick(false);
                     }
                 } else {
-                    int idx = ui::quick_bar_hit_test(g_w, g_h, n, g_quickScroll, g_px, g_py);
+                    int idx = (g_cfg.quickMode == as::QuickSwitchMode::Showcase)
+                        ? ui::showcase_hit_test(g_w, g_h, n, g_quickScroll, g_px, g_py)
+                        : ui::quick_bar_hit_test(g_w, g_h, n, g_quickScroll, g_px, g_py);
                     if (idx >= 0) g_quickSel = idx;
                     if (msg == 0x0201) {
                         if (idx >= 0) choose(g_quickCat, idx);
-                        close_quick();
+                        close_quick(false);
                     }
                 }
                 return true;
@@ -611,7 +634,7 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                     close_menu();
                 } else if (g_hover.kind == as::HitKind::QuickModeBtn) {
                     save_quick_mode((as::QuickSwitchMode)g_hover.index);
-                    set_status(std::string("Quick-Switch mode: ") + (g_hover.index == 0 ? "Toast Cycle" : (g_hover.index == 1 ? "Quick Bar" : "Quick Wheel")), ui::StatusKind::Info);
+                    set_status(std::string("Quick-Switch mode: ") + (g_hover.index == 0 ? "Showcase (Slow-Mo)" : (g_hover.index == 1 ? "Quick Bar" : "Quick Wheel")), ui::StatusKind::Info);
                 } else if (g_hover.kind == as::HitKind::HeaderDrag) {
                     g_dragMode = 1;
                     g_dragStartX = g_px; g_dragStartY = g_py;

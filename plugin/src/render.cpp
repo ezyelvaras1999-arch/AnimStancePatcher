@@ -158,7 +158,7 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     b.frame(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, 1.5f * s, closeHot ? kRed : kPanelEdge);
     b.text(L.closeBtn.x + (L.closeBtn.w - b.measure("X", 20 * s)) * .5f, L.closeBtn.y + 5 * s, 20 * s, kText, "X");
     // Quick-Switch mode selector in header
-    const char* qLabels[3] = { "Toast", "Bar", "Wheel" };
+    const char* qLabels[3] = { "Showcase", "Bar", "Wheel" };
     const int curQ = (int)cfg.quickMode;
     const float qLabelW = b.measure("Quick:", 13 * s);
     b.text(L.quickModeBtns[0].x - qLabelW - 8 * s, L.quickModeBtns[0].y + 5 * s, 13 * s, kDim, "Quick:");
@@ -272,18 +272,199 @@ float ui_scale(int height) {
     return s;
 }
 
+
+void draw_rot_rect(Batch& b, float cx, float cy, float len, float wid, float ang, DWORD c) {
+    const float ca = std::cos(ang), sa = std::sin(ang);
+    const float hl = len * 0.5f, hw = wid * 0.5f;
+    const float dxL = ca * hl, dyL = sa * hl;
+    const float dxW = -sa * hw, dyW = ca * hw;
+    const float x0 = cx - dxL - dxW, y0 = cy - dyL - dyW;
+    const float x1 = cx + dxL - dxW, y1 = cy + dyL - dyW;
+    const float x2 = cx + dxL + dxW, y2 = cy + dyL + dyW;
+    const float x3 = cx - dxL + dxW, y3 = cy - dyL + dyW;
+    b.tri(x0, y0, x1, y1, x2, y2, c);
+    b.tri(x0, y0, x2, y2, x3, y3, c);
+}
+
+void draw_sword_shape(Batch& b, float cx, float cy, float s, float scaleLen, float ang, bool thin) {
+    const DWORD blade = 0xFFD8E0E8, edge = 0xFFFFFFFF, guard = kGold, grip = 0xFF5A3820;
+    const float ca = std::cos(ang), sa = std::sin(ang);
+    const float bw = (thin ? 8.f : 14.f) * s;
+    const float bl = 115.f * s * scaleLen;
+    draw_rot_rect(b, cx + ca * 18.f * s, cy + sa * 18.f * s, bl, bw, ang, blade);
+    draw_rot_rect(b, cx + ca * 18.f * s, cy + sa * 18.f * s, bl * 0.94f, bw * 0.25f, ang, edge);
+    // Tip
+    const float tipBaseX = cx + ca * (18.f * s + bl * 0.5f), tipBaseY = cy + sa * (18.f * s + bl * 0.5f);
+    const float nx = -sa * bw * 0.5f, ny = ca * bw * 0.5f;
+    b.tri(tipBaseX - nx, tipBaseY - ny, tipBaseX + nx, tipBaseY + ny,
+          tipBaseX + ca * 22.f * s, tipBaseY + sa * 22.f * s, edge);
+    // Guard & grip
+    const float gx = cx + ca * (18.f * s - bl * 0.5f), gy = cy + sa * (18.f * s - bl * 0.5f);
+    draw_rot_rect(b, gx, gy, 8.f * s, (thin ? 28.f : 44.f) * s, ang, guard);
+    draw_rot_rect(b, gx - ca * 18.f * s, gy - sa * 18.f * s, 28.f * s, 8.f * s, ang, grip);
+    draw_rot_rect(b, gx - ca * 34.f * s, gy - sa * 34.f * s, 10.f * s, 14.f * s, ang, guard);
+}
+
+void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string& catId) {
+    // Backdrop circle
+    const float twoPi = 6.28318530718f;
+    const float rBg = 92.f * s;
+    for (int k = 0; k < 32; ++k) {
+        float a0 = twoPi * k / 32, a1 = twoPi * (k + 1) / 32;
+        b.tri(cx, cy, cx + std::cos(a0) * rBg, cy + std::sin(a0) * rBg,
+              cx + std::cos(a1) * rBg, cy + std::sin(a1) * rBg, 0x801B2638);
+    }
+    const DWORD steel = 0xFFD0D8E0, wood = 0xFF6B4426;
+    const bool isDual = catId.find("Dual") != std::string::npos;
+    const bool hasShield = catId.find("Shield") != std::string::npos;
+    const bool hasMagic = catId.find("Magic") != std::string::npos;
+
+    if (catId == "Unarmed" || catId == "AAClaw") {
+        // Gauntlet / Claw silhouette
+        b.rect(cx - 28 * s, cy - 18 * s, 56 * s, 46 * s, 0xFF6A7480);
+        b.frame(cx - 28 * s, cy - 18 * s, 56 * s, 46 * s, 2 * s, kGold);
+        for (int i = 0; i < 4; ++i) {
+            float fx = cx - 22 * s + i * 13 * s;
+            b.rect(fx, cy - 34 * s, 9 * s, 18 * s, steel);
+            if (catId == "AAClaw")
+                b.tri(fx, cy - 34 * s, fx + 9 * s, cy - 34 * s, fx + 4.5f * s, cy - 66 * s, 0xFFFFFFFF);
+        }
+        return;
+    }
+    if (catId == "Bow") {
+        const float br = 68.f * s;
+        for (int k = -8; k < 8; ++k) {
+            float a0 = k * 0.14f, a1 = (k + 1) * 0.14f;
+            b.tri(cx - 18 * s + std::cos(a0) * br, cy + std::sin(a0) * br,
+                  cx - 18 * s + std::cos(a0) * (br - 7 * s), cy + std::sin(a0) * (br - 7 * s),
+                  cx - 18 * s + std::cos(a1) * br, cy + std::sin(a1) * br, wood);
+            b.tri(cx - 18 * s + std::cos(a0) * (br - 7 * s), cy + std::sin(a0) * (br - 7 * s),
+                  cx - 18 * s + std::cos(a1) * (br - 7 * s), cy + std::sin(a1) * (br - 7 * s),
+                  cx - 18 * s + std::cos(a1) * br, cy + std::sin(a1) * br, wood);
+        }
+        b.rect(cx - 18 * s + std::cos(1.12f) * (br - 4 * s), cy - std::sin(1.12f) * (br - 4 * s), 2 * s, 2.f * std::sin(1.12f) * (br - 4 * s), 0xFFCCCCCC);
+        draw_rot_rect(b, cx + 6 * s, cy, 96 * s, 4 * s, 0.f, steel);
+        b.tri(cx + 54 * s, cy - 7 * s, cx + 54 * s, cy + 7 * s, cx + 68 * s, cy, 0xFFFFFFFF);
+        return;
+    }
+    if (catId == "Crossbow") {
+        draw_rot_rect(b, cx, cy, 110 * s, 10 * s, -0.35f, wood);
+        draw_rot_rect(b, cx + 22 * s, cy - 12 * s, 10 * s, 88 * s, -0.35f, steel);
+        return;
+    }
+    if (catId == "Staff" || catId == "AAQtrStaff") {
+        draw_rot_rect(b, cx, cy, 155 * s, 9 * s, -0.78f, wood);
+        if (catId == "Staff") {
+            const float ox = cx + 56 * s, oy = cy - 56 * s;
+            for (int k = 0; k < 16; ++k) {
+                float a0 = twoPi * k / 16, a1 = twoPi * (k + 1) / 16;
+                b.tri(ox, oy, ox + std::cos(a0) * 16 * s, oy + std::sin(a0) * 16 * s,
+                      ox + std::cos(a1) * 16 * s, oy + std::sin(a1) * 16 * s, kBlue);
+            }
+        }
+        return;
+    }
+    if (catId.find("Axe") != std::string::npos || catId == "AAHalberd") {
+        const bool twoH = (catId == "TwoHandAxe" || catId == "AAHalberd");
+        draw_rot_rect(b, cx, cy, (twoH ? 150.f : 115.f) * s, 8 * s, -0.78f, wood);
+        const float hx = cx + 32 * s, hy = cy - 32 * s;
+        b.tri(hx, hy, hx + 30 * s, hy - 14 * s, hx + 22 * s, hy + 24 * s, steel);
+        if (isDual) {
+            draw_rot_rect(b, cx - 18 * s, cy + 12 * s, 95 * s, 7 * s, -2.35f, wood);
+            b.tri(cx - 42 * s, cy - 12 * s, cx - 64 * s, cy + 4 * s, cx - 44 * s, cy + 20 * s, steel);
+        }
+    } else if (catId.find("Mace") != std::string::npos || catId == "TwoHandWarhammer") {
+        const bool twoH = (catId == "TwoHandWarhammer");
+        draw_rot_rect(b, cx, cy, (twoH ? 150.f : 110.f) * s, 8 * s, -0.78f, wood);
+        draw_rot_rect(b, cx + 34 * s, cy - 34 * s, twoH ? 48 * s : 30 * s, twoH ? 24 * s : 20 * s, -0.78f + 1.57f, steel);
+        if (isDual) {
+            draw_rot_rect(b, cx - 18 * s, cy + 12 * s, 95 * s, 7 * s, -2.35f, wood);
+            draw_rot_rect(b, cx - 46 * s, cy - 16 * s, 26 * s, 18 * s, -2.35f + 1.57f, steel);
+        }
+    } else if (catId == "AAPike") {
+        draw_rot_rect(b, cx - 6 * s, cy + 6 * s, 150 * s, 7 * s, -0.78f, wood);
+        b.tri(cx + 40 * s, cy - 48 * s, cx + 48 * s, cy - 40 * s, cx + 68 * s, cy - 68 * s, 0xFFFFFFFF);
+    } else if (catId.find("Dagger") != std::string::npos) {
+        draw_sword_shape(b, cx, cy, s, 0.58f, -0.78f, true);
+        if (isDual) draw_sword_shape(b, cx - 14 * s, cy + 8 * s, s, 0.55f, -2.35f, true);
+    } else {
+        const bool twoH = (catId == "TwoHandSword");
+        const bool thin = (catId.find("Rapier") != std::string::npos);
+        draw_sword_shape(b, cx, cy, s, twoH ? 1.15f : 0.9f, -0.78f, thin);
+        if (isDual) draw_sword_shape(b, cx - 16 * s, cy + 8 * s, s, 0.85f, -2.35f, thin);
+    }
+
+    if (hasShield) {
+        const float sx = cx - 42 * s, sy = cy + 20 * s;
+        b.rect(sx - 22 * s, sy - 26 * s, 44 * s, 52 * s, 0xFF284266);
+        b.frame(sx - 22 * s, sy - 26 * s, 44 * s, 52 * s, 3 * s, kGold);
+    } else if (hasMagic) {
+        const float mx = cx - 44 * s, my = cy + 18 * s;
+        for (int k = 0; k < 16; ++k) {
+            float a0 = twoPi * k / 16, a1 = twoPi * (k + 1) / 16;
+            b.tri(mx, my, mx + std::cos(a0) * 18 * s, my + std::sin(a0) * 18 * s,
+                  mx + std::cos(a1) * 18 * s, my + std::sin(a1) * 18 * s, kBlue);
+        }
+    }
+}
+
 void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
     const float s = ui_scale(height);
-    if (qm.kind == QuickOverlayKind::Toast) {
-        const float w = 380.f * s, h = 76.f * s;
-        const float x = (float)width - w - 28.f * s, y = 28.f * s;
-        b.rect(x - 4 * s, y - 4 * s, w + 8 * s, h + 8 * s, 0x66000000);
-        b.rect(x, y, w, h, kPanel);
-        b.frame(x, y, w, h, 1.5f * s, kPanelEdge);
-        b.rect(x, y, 5 * s, h, kGold);
-        b.text(x + 16 * s, y + 12 * s, 14 * s, kGold, qm.toastTitle, w - 28 * s);
-        b.text(x + 16 * s, y + 36 * s, 21 * s, kText, qm.toastSub, w - 28 * s);
-        return;
+    if (qm.kind == QuickOverlayKind::Showcase) {
+        const int total = (int)qm.styles.size();
+        const int vis = quick_bar_visible_rows(total);
+        const float listH = std::max(260.f * s, vis * 46.f * s + 100.f * s);
+        const float cardW = 300.f * s, listW = 410.f * s, gap = 22.f * s;
+        const float totalW = cardW + gap + listW;
+        const float leftX = ((float)width - totalW) * 0.5f;
+        const float topY = ((float)height - listH) * 0.5f;
+
+        // Left: Equipped Weapon Render Card
+        b.rect(leftX - 6 * s, topY - 6 * s, cardW + 12 * s, listH + 12 * s, 0x66000000);
+        b.rect(leftX, topY, cardW, listH, kPanel);
+        b.frame(leftX, topY, cardW, listH, 2 * s, kPanelEdge);
+        b.text(leftX + 18 * s, topY + 14 * s, 13 * s, kDim, "EQUIPPED WEAPON");
+        draw_weapon_render(b, leftX + cardW * 0.5f, topY + listH * 0.42f, s, qm.catId);
+        const std::string& wName = qm.weaponName.empty() ? qm.catLabel : qm.weaponName;
+        const float wnW = std::min(cardW - 28 * s, b.measure(wName, 20 * s));
+        b.text(leftX + (cardW - wnW) * 0.5f, topY + listH - 86 * s, 20 * s, kGold, wName, cardW - 28 * s);
+        const float clW = std::min(cardW - 28 * s, b.measure(qm.catLabel, 14 * s));
+        b.text(leftX + (cardW - clW) * 0.5f, topY + listH - 58 * s, 14 * s, kDim, qm.catLabel, cardW - 28 * s);
+        if (qm.activeStyle >= 0 && qm.activeStyle < total) {
+            const std::string actTxt = "Active: " + qm.styles[qm.activeStyle].name;
+            const float acW = std::min(cardW - 28 * s, b.measure(actTxt, 13 * s));
+            b.text(leftX + (cardW - acW) * 0.5f, topY + listH - 34 * s, 13 * s, kGreen, actTxt, cardW - 28 * s);
+        }
+
+        // Right: Style List for Equipped Weapon
+        const float rxPanel = leftX + cardW + gap;
+        b.rect(rxPanel - 6 * s, topY - 6 * s, listW + 12 * s, listH + 12 * s, 0x66000000);
+        b.rect(rxPanel, topY, listW, listH, kPanel);
+        b.frame(rxPanel, topY, listW, listH, 2 * s, kPanelEdge);
+        b.text(rxPanel + 18 * s, topY + 14 * s, 20 * s, kGold, "ANIMATION PACKS", listW - 36 * s);
+        b.rect(rxPanel + 16 * s, topY + 46 * s, listW - 32 * s, 1.5f * s, with_alpha(kPanelEdge, 0x80));
+
+        const float listTop = topY + 56.f * s, rowH = 42.f * s, stepH = 46.f * s;
+        const float rowW = (total > vis) ? (listW - 48.f * s) : (listW - 32.f * s);
+        const int scroll = std::max(0, std::min(qm.scroll, std::max(0, total - vis)));
+        for (int i = 0; i < vis && scroll + i < total; ++i) {
+            const int idx = scroll + i;
+            const float rx = rxPanel + 16.f * s, ry = listTop + i * stepH;
+            const bool sel = (idx == qm.selectedIndex), act = (idx == qm.activeStyle);
+            b.rect(rx, ry, rowW, rowH, sel ? kRowSel : kRow);
+            if (sel) b.frame(rx, ry, rowW, rowH, 1.5f * s, kGold);
+            const float tagW = act ? b.measure("ACTIVE", 12 * s) + 8 * s : 0.f;
+            b.text(rx + 14 * s, ry + 10 * s, 18 * s, act ? kText : 0xFFCBC6B8, qm.styles[idx].name, rowW - 26 * s - tagW);
+            if (act) b.text(rx + rowW - tagW - 8 * s, ry + 13 * s, 12 * s, kGreen, "ACTIVE");
+        }
+        if (total > vis && vis > 0) {
+            const float sbX = rxPanel + listW - 22.f * s, sbW = 7.f * s, sbH = vis * stepH - 4.f * s;
+            b.rect(sbX, listTop, sbW, sbH, 0x601E2733);
+            const float thumbH = std::max(20.f * s, sbH * ((float)vis / (float)total));
+            const float thumbY = listTop + (sbH - thumbH) * ((float)scroll / (float)std::max(1, total - vis));
+            b.rect(sbX + 1.f * s, thumbY, sbW - 2.f * s, thumbH, with_alpha(kGold, 0xD0));
+        }
+        b.text(rxPanel + 16 * s, topY + listH - 28 * s, 12 * s, kDim, "W/S/Wheel: move  |  E/Space/Start: apply  |  Esc: close", listW - 32 * s);
     }
 
     if (qm.kind == QuickOverlayKind::QuickBar) {
@@ -415,6 +596,25 @@ as::Rect quick_bar_panel_rect(int width, int height, int totalStyles) {
     const float w = std::min(440.f * s, (float)width - 32.f);
     const float h = 96.f * s + vis * 48.f * s;
     return { ((float)width - w) * 0.5f, ((float)height - h) * 0.5f, w, h };
+}
+
+
+int showcase_hit_test(int width, int height, int totalStyles, int scroll, float px, float py) {
+    const float s = ui_scale(height);
+    const int vis = quick_bar_visible_rows(totalStyles);
+    const float listH = std::max(260.f * s, vis * 46.f * s + 100.f * s);
+    const float cardW = 300.f * s, listW = 410.f * s, gap = 22.f * s;
+    const float totalW = cardW + gap + listW;
+    const float leftX = ((float)width - totalW) * 0.5f;
+    const float topY = ((float)height - listH) * 0.5f;
+    const float rxPanel = leftX + cardW + gap;
+    const float listTop = topY + 56.f * s, rowH = 42.f * s, stepH = 46.f * s;
+    const float rowW = (totalStyles > vis) ? (listW - 48.f * s) : (listW - 32.f * s);
+    for (int i = 0; i < vis && scroll + i < totalStyles; ++i) {
+        const as::Rect r = { rxPanel + 16.f * s, listTop + i * stepH, rowW, rowH };
+        if (r.contains(px, py)) return scroll + i;
+    }
+    return -1;
 }
 
 int quick_bar_hit_test(int width, int height, int totalStyles, int scroll, float px, float py) {

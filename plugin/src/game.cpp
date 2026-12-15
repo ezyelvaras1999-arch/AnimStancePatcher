@@ -15,6 +15,9 @@ constexpr uintptr_t kLookupForm     = 0x00451A30;   // TESForm* LookupFormByID(U
 constexpr uintptr_t kActorAddSpell  = 0x006EC120;   // bool Actor::AddSpell(SpellItem*)                      thiscall
 constexpr uintptr_t kActorHasSpell  = 0x006EAF10;   // bool Actor::HasSpell(SpellItem*)                      thiscall
 constexpr uintptr_t kActorRemoveSpell = 0x006EAFE0;  // bool Actor::RemoveSpell(SpellItem*)                   thiscall (what the console command calls)
+constexpr uintptr_t kGlobalTimeMultiplier = 0x012C2410;
+constexpr uintptr_t kBSTimer              = 0x01B4ADD0;
+constexpr uintptr_t kSetGlobalTimeMult    = 0x00A4B150;
 
 struct Sig { uintptr_t va; uint8_t bytes[10]; const char* name; };
 const Sig kSigs[] = {
@@ -26,6 +29,7 @@ const Sig kSigs[] = {
 
 typedef void* (__attribute__((cdecl))    *LookupFn)(uint32_t);
 typedef bool  (__attribute__((thiscall)) *SpellFn)(void* actor, void* spell);
+typedef void  (__attribute__((thiscall)) *SetTimeMultFn)(void* timer, float mult, bool);
 
 CRITICAL_SECTION   g_cs;
 bool               g_csInit = false;
@@ -37,6 +41,8 @@ Snapshot           g_snap;
 Result             g_result;
 int                g_expectCat = -1, g_expectStyle = -1;
 std::map<uint32_t, void*> g_spells;
+bool  g_slowSigChecked = false, g_slowSigOk = false, g_timeActive = false;
+float g_timePrevious = 1.f, g_timeRequested = 0.2f;
 
 struct Lock { Lock() { EnterCriticalSection(&g_cs); } ~Lock() { LeaveCriticalSection(&g_cs); } };
 
@@ -76,23 +82,40 @@ as::WeaponKeywordKind read_weapon_keyword(void* weap) {
     return as::WeaponKeywordKind::None;
 }
 
+std::string read_form_name(void* form) {
+    if (!form || !readable(form, 0x20)) return "";
+    const char* s = *(const char**)((uint8_t*)form + 0x18); // TESFullName::name (BSFixedString)
+    if (!s || !readable(s, 2)) return "";
+    std::string out;
+    for (int i = 0; i < 64 && readable(s + i, 1) && s[i] != 0; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20) return "";
+        out.push_back((char)c);
+    }
+    return out;
+}
+
 void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
-                as::WeaponKeywordKind& outRightKw, as::WeaponKeywordKind& outLeftKw) {
+                as::WeaponKeywordKind& outRightKw, as::WeaponKeywordKind& outLeftKw,
+                std::string& outWeaponName) {
     outRightType = -1;
     outLeft = as::LeftHandKind::Empty;
     outRightKw = as::WeaponKeywordKind::None;
     outLeftKw = as::WeaponKeywordKind::None;
+    outWeaponName.clear();
     void* process = *(void**)((uint8_t*)p + 0x88);                      // Actor::processManager
     if (!readable(process, 0x70)) return;
 
     void* right = *(void**)((uint8_t*)process + 0x6C);                   // equippedObject[right]
     if (!right) {
         outRightType = 0;
+        outWeaponName = "Unarmed";
     } else if (readable(right, 0x100)) {
         if (*((uint8_t*)right + 0x12) != 0x29) outRightType = as::kHandHoldsOther;
         else {
             outRightType = *((uint8_t*)right + 0xC0 + 0x31);             // TESObjectWEAP::gameData.type
             outRightKw = read_weapon_keyword(right);
+            outWeaponName = read_form_name(right);
         }
     }
 
@@ -155,7 +178,7 @@ void do_refresh(bool verify) {
     s.pluginLoaded = g_modIndex >= 0;
     s.present.resize(g_cfg->categories.size());
     void* p = g_ok ? player() : nullptr;
-    if (p) read_hands(p, s.weaponType, s.leftHand, s.rightKeyword, s.leftKeyword);
+    if (p) read_hands(p, s.weaponType, s.leftHand, s.rightKeyword, s.leftKeyword, s.weaponName);
     for (size_t c = 0; c < g_cfg->categories.size(); ++c) {
         const as::Category& cat = g_cfg->categories[c];
         s.present[c].assign(cat.styles.size(), false);
@@ -201,7 +224,7 @@ void do_switch(int cat, int style) {
 // ---- SKSE task: a hand-built TaskDelegate so the vtable layout does not depend on the C++ ABI of the compiler.
 struct TaskObj { const void* const* vtbl; int kind, cat, style; bool verify; };
 void __attribute__((thiscall)) task_run(TaskObj* t) {
-    if (t->kind == 0) do_refresh(t->verify); else do_switch(t->cat, t->style);
+    if (t->kind == 0) do_refresh(t->verify); else if (t->kind == 1) do_switch(t->cat, t->style); else if (t->kind == 2) set_slow_time(t->verify, t->cat);
 }
 void __attribute__((thiscall)) task_dispose(TaskObj* t) { HeapFree(GetProcessHeap(), 0, t); }
 const void* const kTaskVtbl[2] = { reinterpret_cast<const void*>(&task_run), reinterpret_cast<const void*>(&task_dispose) };
@@ -245,5 +268,45 @@ Snapshot snapshot() { if (!g_csInit) return Snapshot(); Lock l; return g_snap; }
 Result   last_result() { if (!g_csInit) return Result(); Lock l; return g_result; }
 void request_refresh(bool verify) { push_task(0, 0, 0, verify); }
 void request_switch(int cat, int style) { push_task(1, cat, style, false); }
+
+void set_slow_time(bool active, int percent) {
+    if (!g_ok) return;
+    if (!g_slowSigChecked) {
+        g_slowSigChecked = true;
+        const uint8_t* code = (const uint8_t*)kSetGlobalTimeMult;
+        const uint8_t expected[] = { 0x80, 0x79, 0x2c, 0x00, 0x74, 0x18, 0x80, 0x7c, 0x24, 0x08, 0x00 };
+        bool match = readable(code, sizeof(expected)) && readable((const void*)kBSTimer, 0x2d) && readable((const void*)kGlobalTimeMultiplier, 4);
+        if (match) {
+            for (size_t i = 0; i < sizeof(expected); ++i) if (code[i] != expected[i]) { match = false; break; }
+        }
+        g_slowSigOk = match;
+        aslog(match ? "slow-time: BSTimer signature verified" : "slow-time: BSTimer signature mismatch; disabled");
+    }
+    if (!g_slowSigOk) return;
+    if (percent >= 100 && !g_timeActive) return;
+
+    float current = *(volatile float*)kGlobalTimeMultiplier;
+    if (!(current > 0.009f && current < 100.0f)) return;
+
+    if (active && !g_timeActive) {
+        g_timePrevious = current;
+        float req = current * (float)percent / 100.f;
+        if (req < 0.01f) req = 0.01f;
+        g_timeRequested = req;
+        ((SetTimeMultFn)kSetGlobalTimeMult)((void*)kBSTimer, g_timeRequested, true);
+        float observed = *(volatile float*)kGlobalTimeMultiplier;
+        if (observed > g_timeRequested - 0.005f && observed < g_timeRequested + 0.005f) {
+            g_timeActive = true;
+        }
+    } else if (!active && g_timeActive) {
+        if (current > g_timeRequested - 0.005f && current < g_timeRequested + 0.005f) {
+            ((SetTimeMultFn)kSetGlobalTimeMult)((void*)kBSTimer, g_timePrevious, true);
+        }
+        g_timeActive = false;
+    }
+}
+
+void request_time_sync(bool active, int percent) { push_task(2, percent, 0, active); }
+
 
 } // namespace game
