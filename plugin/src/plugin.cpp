@@ -41,8 +41,7 @@ as::Hit          g_hover;
 float            g_px = -1.f, g_py = -1.f;
 int              g_w = 0, g_h = 0;                   // last back-buffer size
 float            g_panelX = -1.f, g_panelY = -1.f, g_panelW = -1.f, g_panelH = -1.f;
-int              g_capturingQuickKey = false;
-    g_dragMode = 0;                     // 0=none, 1=move, 2=resize
+int              g_dragMode = 0;                     // 0=none, 1=move, 2=resize
 float            g_dragStartX = 0.f, g_dragStartY = 0.f, g_dragOrigX = 0.f, g_dragOrigY = 0.f, g_dragOrigW = 0.f, g_dragOrigH = 0.f;
 std::string      g_status;
 ui::StatusKind   g_statusKind = ui::StatusKind::Info;
@@ -248,6 +247,7 @@ void open_menu() {
     const int sc = g_nav.cat < (int)g_cfg.categories.size() ? (int)g_cfg.categories[g_nav.cat].styles.size() : 0;
     g_nav.styleScroll = std::max(0, std::min(g_nav.style - vis + 1, std::max(0, sc - vis)));
     if (g_nav.style < g_nav.styleScroll) g_nav.styleScroll = g_nav.style;
+    g_capturingQuickKey = false;
     g_dragMode = 0;
     g_hover = as::Hit();
     g_px = g_py = -1.f;
@@ -489,7 +489,7 @@ RWGetPreviewPixelsFn resolve_runicwheel_abi() {
         if (!h) continue;
         FARPROC p = GetProcAddress(h, "RW_GetFormPreviewPixels");
         if (p) {
-            g_rwGetPreview = (RWGetPreviewPixelsFn)p;
+            g_rwGetPreview = reinterpret_cast<RWGetPreviewPixelsFn>(reinterpret_cast<void*>(p));
             aslog("preview: bound RunicWheel ABI from %s", dll);
             return g_rwGetPreview;
         }
