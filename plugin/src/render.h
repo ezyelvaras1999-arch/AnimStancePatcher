@@ -19,6 +19,7 @@ struct Model {
     int                equippedCat = -1;      // category of the weapon in hand, -1 if none of the configured ones
     std::vector<int>   current;               // active style per category
     bool               pluginLoaded = true, nativesOk = true;
+    bool               capturingQuickKey = false;
     std::string        status;
     StatusKind         statusKind = StatusKind::Info;
     float              pointerX = -1, pointerY = -1;
@@ -35,6 +36,12 @@ struct QuickModel {
     int                      activeStyle = 0;
     int                      selectedIndex = 0;
     int                      scroll = 0;
+    int                      textScale = 100;
+    int                      weaponScale = 100;
+    int                      weaponOffX = 0;
+    int                      weaponOffY = 0;
+    int                      listOffX = 0;
+    int                      listOffY = 0;
     std::string              toastTitle;
     std::string              toastSub;
     float                    pointerX = -1.f, pointerY = -1.f;
@@ -45,7 +52,8 @@ struct QuickModel {
 int quick_bar_visible_rows(int totalStyles);
 as::Rect quick_bar_panel_rect(int width, int height, int totalStyles);
 int quick_bar_hit_test(int width, int height, int totalStyles, int scroll, float px, float py);
-int showcase_hit_test(int width, int height, int totalStyles, int scroll, float px, float py);
+int showcase_hit_test(int width, int height, int totalStyles, int scroll, float px, float py,
+                      int textScale = 100, int listOffX = 0, int listOffY = 0);
 int quick_wheel_hit_test(int width, int height, int totalStyles, float px, float py);
 
 // Draws the whole panel. Returns false if the device could not be used (the caller closes the menu).

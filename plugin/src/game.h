@@ -18,12 +18,22 @@ struct Snapshot {
     std::vector<std::vector<bool>> present;  // [category][style]: the style's selector is on the player
     uint32_t seq = 0;
 };
+struct EquippedPeek {
+    bool valid = false;
+    int  weaponType = -1;
+    as::LeftHandKind leftHand = as::LeftHandKind::Empty;
+    as::WeaponKeywordKind rightKeyword = as::WeaponKeywordKind::None;
+    as::WeaponKeywordKind leftKeyword  = as::WeaponKeywordKind::None;
+    uint32_t weaponFormId = 0;
+    std::string weaponName;
+};
 enum class Status { None, Pending, Applied, Failed };
 struct Result { Status status = Status::None; int cat = -1, style = -1; uint32_t seq = 0; };
 
 void set_task_interface(void* skseTaskInterface);
 void init(const as::Config* cfg);
 Snapshot snapshot();
+EquippedPeek peek_equipped();
 Result   last_result();
 
 void request_refresh(bool verify = false);

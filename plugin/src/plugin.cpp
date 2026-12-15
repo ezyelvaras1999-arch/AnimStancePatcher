@@ -31,6 +31,7 @@ as::Config       g_cfg;
 bool             g_cfgOk = false;
 
 volatile LONG    g_open = 0, g_quickOpen = 0, g_hosted = 0, g_inputInstalled = 0;
+bool             g_capturingQuickKey = false;
 as::Nav          g_nav;
 int              g_quickCat = 0, g_quickSel = 0, g_quickScroll = 0;
 DWORD            g_quickOpenedAt = 0, g_lastWheelTick = 0;
@@ -40,7 +41,8 @@ as::Hit          g_hover;
 float            g_px = -1.f, g_py = -1.f;
 int              g_w = 0, g_h = 0;                   // last back-buffer size
 float            g_panelX = -1.f, g_panelY = -1.f, g_panelW = -1.f, g_panelH = -1.f;
-int              g_dragMode = 0;                     // 0=none, 1=move, 2=resize
+int              g_capturingQuickKey = false;
+    g_dragMode = 0;                     // 0=none, 1=move, 2=resize
 float            g_dragStartX = 0.f, g_dragStartY = 0.f, g_dragOrigX = 0.f, g_dragOrigY = 0.f, g_dragOrigW = 0.f, g_dragOrigH = 0.f;
 std::string      g_status;
 ui::StatusKind   g_statusKind = ui::StatusKind::Info;
@@ -110,6 +112,15 @@ int equipped_category(const game::Snapshot& s) {
     }
     return as::find_category(g_cfg, as::category_for_weapon_type(s.weaponType));
 }
+int equipped_category_from_peek(const game::EquippedPeek& ep) {
+    if (!ep.valid || ep.weaponType == -1) return -1;
+    const char* exact = as::category_for_equipped(ep.weaponType, ep.leftHand, ep.rightKeyword, ep.leftKeyword);
+    if (exact && *exact) {
+        int idx = as::find_category(g_cfg, exact);
+        if (idx >= 0) return idx;
+    }
+    return as::find_category(g_cfg, as::category_for_weapon_type(ep.weaponType));
+}
 std::vector<int> style_counts() {
     std::vector<int> n;
     for (const as::Category& c : g_cfg.categories) n.push_back((int)c.styles.size());
@@ -126,8 +137,7 @@ as::Layout current_layout() {
 
 void set_status(const std::string& s, ui::StatusKind k) { g_status = s; g_statusKind = k; }
 
-void save_quick_mode(as::QuickSwitchMode mode) {
-    g_cfg.quickMode = mode;
+void save_ini_setting(const char* key, int value) {
     const std::string iniPath = g_dir + "AnimStance.ini";
     std::string text = read_file(iniPath);
     if (text.empty()) text = as::default_ini_text();
@@ -144,16 +154,23 @@ void save_quick_mode(as::QuickSwitchMode mode) {
     bool replaced = false;
     for (std::string& l : lines) {
         std::string t = as::trim(l);
-        if (t.size() >= 10 && (t[0] == 'Q' || t[0] == 'q') && t.find('=') != std::string::npos) {
-            std::string k = as::trim(t.substr(0, t.find('=')));
-            if (k == "QuickMode" || k == "quickmode") {
-                l = "QuickMode=" + std::to_string((int)mode);
+        size_t eq = t.find('=');
+        if (eq != std::string::npos && !t.empty() && t[0] != '#' && t[0] != ';') {
+            std::string k = as::trim(t.substr(0, eq));
+            if (_stricmp(k.c_str(), key) == 0) {
+                l = std::string(key) + "=" + std::to_string(value);
                 replaced = true;
                 break;
             }
         }
     }
-    if (!replaced) lines.push_back("QuickMode=" + std::to_string((int)mode));
+    if (!replaced) {
+        size_t insertAt = lines.size();
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (as::trim(lines[i]) == "[Categories]") { insertAt = i; break; }
+        }
+        lines.insert(lines.begin() + insertAt, std::string(key) + "=" + std::to_string(value));
+    }
     FILE* f = fopen(iniPath.c_str(), "wb");
     if (f) {
         for (size_t i = 0; i < lines.size(); ++i) {
@@ -187,7 +204,8 @@ void close_quick(bool fromGameThread = false) {
 
 void sync_nav_to_snapshot(const game::Snapshot& s) {
     const std::vector<int> cur = current_styles(s);
-    const int eq = equipped_category(s);
+    const game::EquippedPeek ep = game::peek_equipped();
+    const int eq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(s);
     if (g_open) {
         g_nav.cat = eq >= 0 ? eq : 0;
         g_nav.style = g_nav.cat < (int)cur.size() ? cur[g_nav.cat] : 0;
@@ -242,6 +260,7 @@ void open_menu() {
     aslog("menu opened");
 }
 void close_menu() {
+    g_capturingQuickKey = false;
     if (!InterlockedExchange(&g_open, 0)) return;
     aslog("menu closed");
 }
@@ -263,7 +282,8 @@ void trigger_quick() {
     const game::Snapshot s = game::snapshot();
     g_openSnapSeq = s.seq;
     g_pendingSnapSync = true;
-    int eq = equipped_category(s);
+    const game::EquippedPeek ep = game::peek_equipped();
+    int eq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(s);
     if (eq < 0 || eq >= (int)g_cfg.categories.size()) eq = 0;
     const std::vector<int> cur = current_styles(s);
     const int curIdx = (eq < (int)cur.size()) ? cur[eq] : 0;
@@ -357,6 +377,19 @@ void handle_event(const InputEvent* e) {
     }
 
     if (e->device != kDevice_Keyboard && e->device != kDevice_Gamepad) return;
+    if (g_open && g_capturingQuickKey && e->device == kDevice_Keyboard) {
+        UiLock l;
+        if (b->scan == 1) {
+            g_capturingQuickKey = false;
+            set_status("Hotkey capture cancelled", ui::StatusKind::Info);
+        } else {
+            g_cfg.quickHotkeyScan = (int)b->scan;
+            save_ini_setting("QuickHotkey", g_cfg.quickHotkeyScan);
+            g_capturingQuickKey = false;
+            set_status("Quick-Switch hotkey updated", ui::StatusKind::Ok);
+        }
+        return;
+    }
     if (e->device == kDevice_Keyboard && g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) {
         if (g_open) close_menu();
         else { close_quick(true); open_menu(); }
@@ -420,38 +453,22 @@ bool install_input_hook() {
 }
 
 
-// ---- 3D Inventory weapon capture (RunicWheel technique, transparent background) -------------------------
-constexpr uintptr_t kDevicePtr             = 0x01BB0928u;
-constexpr uintptr_t kInv3DManagerPtr       = 0x01B2E99Cu;
-constexpr uintptr_t kInventoryMenuVtable   = 0x010E5B90u;
-constexpr uintptr_t kInventoryRender       = 0x00849200u;
-constexpr uintptr_t kInventoryRenderTail   = 0x00849217u;
-constexpr unsigned  kPreviewCacheSize      = 64;
-constexpr unsigned  kPreviewSide           = 256;
-constexpr unsigned  kPreviewInner          = 236;
-
-typedef void (__attribute__((thiscall)) *Inv3DRenderFn)(void* self);
-Inv3DRenderFn      g_origInv3DRender = nullptr;
-volatile LONG      g_invBridgeInstalled = 0;
-
+// ---- RunicWheel 3D preview consumer (no InventoryMenu hook; depends on RunicWheel) ----------------------
+constexpr unsigned kPreviewCacheSize = 64;
 struct PreviewSlot { uint32_t formId = 0; IDirect3DTexture9* tex = nullptr; };
 PreviewSlot        g_previews[kPreviewCacheSize];
 unsigned           g_previewNext = 0;
 IDirect3DDevice9*  g_previewDev = nullptr;
-IDirect3DSurface9* g_backupSurf = nullptr;
-IDirect3DSurface9* g_captureSurf = nullptr;
-UINT               g_surfW = 0, g_surfH = 0;
-D3DFORMAT          g_surfFmt = D3DFMT_UNKNOWN;
+
+typedef bool (__cdecl *RWGetPreviewPixelsFn)(uint32_t formId, uint8_t* outPixels, uint32_t maxBytes, uint32_t* outSide);
+RWGetPreviewPixelsFn g_rwGetPreview = nullptr;
+bool                 g_rwLookupDone = false;
 
 void clear_preview_cache(IDirect3DDevice9* newDev) {
-    if (g_backupSurf)  { g_backupSurf->Release();  g_backupSurf = nullptr; }
-    if (g_captureSurf) { g_captureSurf->Release(); g_captureSurf = nullptr; }
     for (unsigned i = 0; i < kPreviewCacheSize; ++i) {
         if (g_previews[i].tex) { g_previews[i].tex->Release(); g_previews[i].tex = nullptr; }
         g_previews[i].formId = 0;
     }
-    g_surfW = g_surfH = 0;
-    g_surfFmt = D3DFMT_UNKNOWN;
     g_previewDev = newDev;
 }
 
@@ -462,109 +479,46 @@ IDirect3DTexture9* find_preview_texture(uint32_t formId) {
     return nullptr;
 }
 
-uint32_t active_inventory_weapon_form() {
-    if (!game::readable((const void*)kInv3DManagerPtr, 4)) return 0;
-    uint8_t* mgr = *(uint8_t**)kInv3DManagerPtr;
-    if (!game::readable(mgr, 0xD4)) return 0;
-    const uint32_t count = *(const uint32_t*)(mgr + 0xD0);
-    if (!count || count > 7) return 0;
-    const uint8_t* rows = mgr + 0x44;
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint8_t* row = rows + i * 0x14;
-        void* model = *(void* const*)(row + 8);
-        if (!model || !game::readable(model, 4)) continue;
-        for (unsigned off = 0; off <= 4; off += 4) {
-            uint8_t* form = *(uint8_t* const*)(row + off);
-            if (form && game::readable(form, 0x14) && form[0x12] == 0x29) {
-                return *(const uint32_t*)(form + 0x0C);
-            }
+RWGetPreviewPixelsFn resolve_runicwheel_abi() {
+    if (g_rwGetPreview) return g_rwGetPreview;
+    if (g_rwLookupDone) return nullptr;
+    g_rwLookupDone = true;
+    const char* candidates[] = { "RunicWheelLE.dll", "RunicWheel.dll", "RunicWheelLE_011.dll", "RunicWheel_011.dll" };
+    for (const char* dll : candidates) {
+        HMODULE h = GetModuleHandleA(dll);
+        if (!h) continue;
+        FARPROC p = GetProcAddress(h, "RW_GetFormPreviewPixels");
+        if (p) {
+            g_rwGetPreview = (RWGetPreviewPixelsFn)p;
+            aslog("preview: bound RunicWheel ABI from %s", dll);
+            return g_rwGetPreview;
         }
     }
-    return 0;
+    aslog("preview: RunicWheel RW_GetFormPreviewPixels not found; using vector fallback");
+    return nullptr;
 }
 
-bool ensure_capture_surfaces(IDirect3DDevice9* dev, const D3DSURFACE_DESC& desc) {
-    if (g_previewDev != dev) clear_preview_cache(dev);
-    if (g_backupSurf && g_captureSurf && g_surfW == desc.Width && g_surfH == desc.Height && g_surfFmt == desc.Format)
-        return true;
-    if (g_backupSurf)  { g_backupSurf->Release();  g_backupSurf = nullptr; }
-    if (g_captureSurf) { g_captureSurf->Release(); g_captureSurf = nullptr; }
-    if (FAILED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &g_backupSurf, nullptr)) || !g_backupSurf)
-        return false;
-    if (FAILED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &g_captureSurf, nullptr)) || !g_captureSurf) {
-        g_backupSurf->Release(); g_backupSurf = nullptr; return false;
-    }
-    g_surfW = desc.Width; g_surfH = desc.Height; g_surfFmt = desc.Format;
-    return true;
-}
-
-void cache_captured_weapon(IDirect3DDevice9* dev, uint32_t formId) {
-    if (!dev || !g_captureSurf || !formId || g_surfW == 0 || g_surfH == 0) return;
-    if (g_surfFmt != D3DFMT_A8R8G8B8 && g_surfFmt != D3DFMT_X8R8G8B8) return;
-    D3DLOCKED_RECT src{};
-    if (FAILED(g_captureSurf->LockRect(&src, nullptr, D3DLOCK_READONLY)) || !src.pBits || src.Pitch < (INT)(g_surfW * 4)) {
-        if (src.pBits) g_captureSurf->UnlockRect();
-        return;
-    }
-    UINT minX = g_surfW, minY = g_surfH, maxX = 0, maxY = 0, visible = 0;
-    for (UINT y = 0; y < g_surfH; ++y) {
-        const uint8_t* row = (const uint8_t*)src.pBits + y * (size_t)src.Pitch;
-        for (UINT x = 0; x < g_surfW; ++x) {
-            const uint8_t* px = row + x * 4; // BGRA
-            const int dR = 255 - (int)px[2], dG = (int)px[1], dB = 255 - (int)px[0];
-            const int diff = std::max(dR, std::max(dG, dB));
-            if (diff > 4) {
-                if (x < minX) minX = x;
-                if (y < minY) minY = y;
-                if (x > maxX) maxX = x;
-                if (y > maxY) maxY = y;
-                ++visible;
-            }
-        }
-    }
-    if (visible < 48 || minX >= maxX || minY >= maxY) {
-        g_captureSurf->UnlockRect();
-        return;
-    }
+IDirect3DTexture9* fetch_runicwheel_preview(IDirect3DDevice9* dev, uint32_t formId) {
+    if (!dev || !formId) return nullptr;
+    if (IDirect3DTexture9* cached = find_preview_texture(formId)) return cached;
+    RWGetPreviewPixelsFn fn = resolve_runicwheel_abi();
+    if (!fn) return nullptr;
+    static std::vector<uint8_t> buf(256u * 256u * 4u);
+    uint32_t side = 0;
+    if (!fn(formId, buf.data(), (uint32_t)buf.size(), &side) || side == 0 || side > 256) return nullptr;
 
     IDirect3DTexture9* tex = nullptr;
-    if (FAILED(dev->CreateTexture(kPreviewSide, kPreviewSide, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) || !tex) {
-        g_captureSurf->UnlockRect();
-        return;
-    }
-    D3DLOCKED_RECT dst{};
-    if (FAILED(tex->LockRect(0, &dst, nullptr, 0)) || !dst.pBits || dst.Pitch < (INT)(kPreviewSide * 4)) {
-        if (dst.pBits) tex->UnlockRect(0);
+    if (FAILED(dev->CreateTexture(side, side, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) || !tex)
+        return nullptr;
+    D3DLOCKED_RECT lr{};
+    if (FAILED(tex->LockRect(0, &lr, nullptr, 0)) || !lr.pBits || lr.Pitch < (INT)(side * 4)) {
+        if (lr.pBits) tex->UnlockRect(0);
         tex->Release();
-        g_captureSurf->UnlockRect();
-        return;
+        return nullptr;
     }
-    for (unsigned y = 0; y < kPreviewSide; ++y)
-        std::memset((uint8_t*)dst.pBits + y * (size_t)dst.Pitch, 0, kPreviewSide * 4);
-
-    const unsigned cropW = maxX - minX + 1, cropH = maxY - minY + 1;
-    const float sc = (cropW > cropH) ? ((float)kPreviewInner / cropW) : ((float)kPreviewInner / cropH);
-    const unsigned outW = std::max(1u, std::min(kPreviewSide, (unsigned)(cropW * sc + 0.5f)));
-    const unsigned outH = std::max(1u, std::min(kPreviewSide, (unsigned)(cropH * sc + 0.5f)));
-    const unsigned offX = (kPreviewSide - outW) / 2, offY = (kPreviewSide - outH) / 2;
-
-    for (unsigned y = 0; y < outH; ++y) {
-        const unsigned sy = std::min(g_surfH - 1, (unsigned)(minY + (unsigned)((float)y / sc)));
-        const uint8_t* srow = (const uint8_t*)src.pBits + sy * (size_t)src.Pitch;
-        uint8_t* drow = (uint8_t*)dst.pBits + (offY + y) * (size_t)dst.Pitch;
-        for (unsigned x = 0; x < outW; ++x) {
-            const unsigned sx = std::min(g_surfW - 1, (unsigned)(minX + (unsigned)((float)x / sc)));
-            const uint8_t* s = srow + sx * 4;
-            uint8_t* d = drow + (offX + x) * 4;
-            const int dR = 255 - (int)s[2], dG = (int)s[1], dB = 255 - (int)s[0];
-            const int diff = std::max(dR, std::max(dG, dB));
-            if (diff <= 4) { d[0] = d[1] = d[2] = d[3] = 0; continue; }
-            const int a = std::min(255, diff * 4);
-            d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = (uint8_t)a;
-        }
-    }
+    for (uint32_t y = 0; y < side; ++y)
+        std::memcpy((uint8_t*)lr.pBits + y * (size_t)lr.Pitch, buf.data() + y * (size_t)side * 4u, side * 4u);
     tex->UnlockRect(0);
-    g_captureSurf->UnlockRect();
 
     int slot = -1;
     for (unsigned i = 0; i < kPreviewCacheSize; ++i)
@@ -573,56 +527,8 @@ void cache_captured_weapon(IDirect3DDevice9* dev, uint32_t formId) {
     if (g_previews[slot].tex) g_previews[slot].tex->Release();
     g_previews[slot].formId = formId;
     g_previews[slot].tex = tex;
-    aslog("preview: cached 3D weapon texture for FormID %08X", formId);
-}
-
-void __attribute__((thiscall)) inventory3d_render_bridge(void* self) {
-    if (!g_origInv3DRender) return;
-    IDirect3DDevice9* dev = g_previewDev;
-    if (!dev && game::readable((const void*)kDevicePtr, 4)) dev = *(IDirect3DDevice9**)kDevicePtr;
-    const uint32_t formId = active_inventory_weapon_form();
-    if (formId && dev && !find_preview_texture(formId)) {
-        IDirect3DSurface9* back = nullptr;
-        if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) && back) {
-            D3DSURFACE_DESC desc{};
-            if (SUCCEEDED(back->GetDesc(&desc)) && ensure_capture_surfaces(dev, desc)) {
-                if (SUCCEEDED(dev->GetRenderTargetData(back, g_backupSurf)) &&
-                    SUCCEEDED(dev->ColorFill(back, nullptr, 0xFFFF00FFu))) {
-                    g_origInv3DRender(self);
-                    dev->GetRenderTargetData(back, g_captureSurf);
-                    dev->UpdateSurface(g_backupSurf, nullptr, back, nullptr);
-                    cache_captured_weapon(dev, formId);
-                    back->Release();
-                    return;
-                }
-            }
-            back->Release();
-        }
-    }
-    g_origInv3DRender(self);
-}
-
-void install_inventory_render_bridge() {
-    if (g_invBridgeInstalled) return;
-    void** vt = (void**)kInventoryMenuVtable;
-    if (!game::readable(vt, 7 * sizeof(void*)) || vt[6] != (void*)kInventoryRender) return;
-    const uint8_t expected[17] = { 0x8B,0x49,0x08,0x85,0xC9,0x74,0x15,0x8B,0x01,0x8B,0x90,0x98,0x00,0x00,0x00,0xFF,0xD2 };
-    const uint8_t* fn = (const uint8_t*)kInventoryRender;
-    if (!game::readable(fn, 29) || std::memcmp(fn, expected, sizeof(expected)) != 0) return;
-    uint8_t* site = (uint8_t*)kInventoryRenderTail;
-    if (!game::readable(site, 5) || site[0] != 0xE9) return;
-    const int32_t oldRel = *(const int32_t*)(site + 1);
-    void* target = (void*)(site + 5 + oldRel);
-    if (!game::readable(target, 1)) return;
-    g_origInv3DRender = (Inv3DRenderFn)target;
-    DWORD old = 0;
-    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) { g_origInv3DRender = nullptr; return; }
-    *(int32_t*)(site + 1) = (int32_t)((uintptr_t)&inventory3d_render_bridge - ((uintptr_t)site + 5));
-    DWORD unused = 0;
-    VirtualProtect(site, 5, old, &unused);
-    FlushInstructionCache(GetCurrentProcess(), site, 5);
-    InterlockedExchange(&g_invBridgeInstalled, 1);
-    aslog("preview: InventoryMenu 3D capture bridge installed");
+    aslog("preview: loaded 3D weapon texture from RunicWheel for FormID %08X (%ux%u)", formId, side, side);
+    return tex;
 }
 
 // ---- SKSE messages ---------------------------------------------------------------------------------------
@@ -632,7 +538,6 @@ void on_message(SKSEMessage* m) {
         case kMsg_DataLoaded:
             load_config();
             if (g_cfgOk) { game::init(&g_cfg); game::request_refresh(); }
-            install_inventory_render_bridge();
             break;
         case kMsg_PostLoadGame:
             aslog("PostLoadGame: load %s", m->data ? "succeeded" : "FAILED");
@@ -724,11 +629,14 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
             else if (res.status == game::Status::Failed) set_status("Could not confirm '" + nm + "' (see AnimStance.log)", ui::StatusKind::Error);
         }
     }
+    const game::EquippedPeek ep = game::peek_equipped();
+    const int liveEq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(snap);
     ui::Model m;
     m.cfg = &g_cfg; m.nav = g_nav; m.hover = g_hover;
-    m.equippedCat = equipped_category(snap);
+    m.equippedCat = liveEq;
     m.current = current_styles(snap);
     m.pluginLoaded = snap.pluginLoaded; m.nativesOk = snap.nativesOk;
+    m.capturingQuickKey = g_capturingQuickKey;
     m.status = g_status; m.statusKind = g_statusKind;
     const as::Layout layout = current_layout();
     CURSORINFO ci; ci.cbSize = sizeof ci;
@@ -740,22 +648,39 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
     bool drawOk = true;
     if (g_open) {
         drawOk = ui::draw((IDirect3DDevice9*)device, width, height, m, layout);
-    } else if (g_quickOpen && g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) {
-        ui::QuickModel qm;
-        qm.kind = (g_cfg.quickMode == as::QuickSwitchMode::QuickWheel) ? ui::QuickOverlayKind::QuickWheel
-                : ((g_cfg.quickMode == as::QuickSwitchMode::QuickBar) ? ui::QuickOverlayKind::QuickBar : ui::QuickOverlayKind::Showcase);
-        qm.catId = g_cfg.categories[g_quickCat].id;
-        qm.catLabel = g_cfg.categories[g_quickCat].label;
-        qm.weaponName = snap.weaponName;
-        qm.previewTex = find_preview_texture(snap.weaponFormId);
-        qm.styles = g_cfg.categories[g_quickCat].styles;
-        qm.activeStyle = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;
-        qm.selectedIndex = g_quickSel;
-        qm.scroll = g_quickScroll;
-        qm.drawPointer = m.drawPointer;
-        qm.pointerX = g_px >= 0 ? g_px : width * 0.5f;
-        qm.pointerY = g_py >= 0 ? g_py : height * 0.5f;
-        drawOk = ui::draw_quick((IDirect3DDevice9*)device, width, height, qm);
+    } else if (g_quickOpen) {
+        if (ep.valid && liveEq >= 0 && liveEq < (int)g_cfg.categories.size() && liveEq != g_quickCat) {
+            g_quickCat = liveEq;
+            const int sc = (int)g_cfg.categories[g_quickCat].styles.size();
+            g_quickSel = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;
+            const int vis = ui::quick_bar_visible_rows(sc);
+            g_quickScroll = std::max(0, std::min(g_quickSel - vis + 1, std::max(0, sc - vis)));
+            if (g_quickSel < g_quickScroll) g_quickScroll = g_quickSel;
+        }
+        if (g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) {
+            const uint32_t liveForm = ep.valid ? ep.weaponFormId : snap.weaponFormId;
+            ui::QuickModel qm;
+            qm.kind = (g_cfg.quickMode == as::QuickSwitchMode::QuickWheel) ? ui::QuickOverlayKind::QuickWheel
+                    : ((g_cfg.quickMode == as::QuickSwitchMode::QuickBar) ? ui::QuickOverlayKind::QuickBar : ui::QuickOverlayKind::Showcase);
+            qm.catId = g_cfg.categories[g_quickCat].id;
+            qm.catLabel = g_cfg.categories[g_quickCat].label;
+            qm.weaponName = ep.valid ? ep.weaponName : snap.weaponName;
+            qm.previewTex = fetch_runicwheel_preview((IDirect3DDevice9*)device, liveForm);
+            qm.styles = g_cfg.categories[g_quickCat].styles;
+            qm.activeStyle = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;
+            qm.selectedIndex = g_quickSel;
+            qm.scroll = g_quickScroll;
+            qm.textScale = g_cfg.quickTextScale;
+            qm.weaponScale = g_cfg.quickWeaponScale;
+            qm.weaponOffX = g_cfg.quickWeaponOffX;
+            qm.weaponOffY = g_cfg.quickWeaponOffY;
+            qm.listOffX = g_cfg.quickListOffX;
+            qm.listOffY = g_cfg.quickListOffY;
+            qm.drawPointer = m.drawPointer;
+            qm.pointerX = g_px >= 0 ? g_px : width * 0.5f;
+            qm.pointerY = g_py >= 0 ? g_py : height * 0.5f;
+            drawOk = ui::draw_quick((IDirect3DDevice9*)device, width, height, qm);
+        }
     }
     if (drawOk) {
         g_drawFailStreak = 0;
@@ -827,7 +752,7 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                     }
                 } else {
                     int idx = (g_cfg.quickMode == as::QuickSwitchMode::Showcase)
-                        ? ui::showcase_hit_test(g_w, g_h, n, g_quickScroll, g_px, g_py)
+                        ? ui::showcase_hit_test(g_w, g_h, n, g_quickScroll, g_px, g_py, g_cfg.quickTextScale, g_cfg.quickListOffX, g_cfg.quickListOffY)
                         : ui::quick_bar_hit_test(g_w, g_h, n, g_quickScroll, g_px, g_py);
                     if (idx >= 0) g_quickSel = idx;
                     if (msg == 0x0201) {
@@ -843,8 +768,22 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                 if (g_hover.kind == as::HitKind::Close) {
                     close_menu();
                 } else if (g_hover.kind == as::HitKind::QuickModeBtn) {
-                    save_quick_mode((as::QuickSwitchMode)g_hover.index);
+                    g_cfg.quickMode = (as::QuickSwitchMode)g_hover.index;
+                    save_ini_setting("QuickMode", (int)g_cfg.quickMode);
                     set_status(std::string("Quick-Switch mode: ") + (g_hover.index == 0 ? "Showcase (Slow-Mo)" : (g_hover.index == 1 ? "Quick Bar" : "Quick Wheel")), ui::StatusKind::Info);
+                } else if (g_hover.kind == as::HitKind::QuickKeyBtn) {
+                    g_capturingQuickKey = !g_capturingQuickKey;
+                    set_status(g_capturingQuickKey ? "Press any key for Quick-Switch (Esc to cancel)..." : "", ui::StatusKind::Info);
+                } else if (g_hover.kind == as::HitKind::AdjustBtn) {
+                    const int seg = g_hover.index / 2;
+                    const int dir = (g_hover.index % 2 == 0) ? -1 : 1;
+                    auto clamp_v = [](int v, int lo, int hi) { return std::max(lo, std::min(hi, v)); };
+                    if (seg == 0) { g_cfg.quickTextScale = clamp_v(g_cfg.quickTextScale + dir * 10, 60, 180); save_ini_setting("QuickTextScale", g_cfg.quickTextScale); }
+                    else if (seg == 1) { g_cfg.quickWeaponScale = clamp_v(g_cfg.quickWeaponScale + dir * 10, 60, 200); save_ini_setting("QuickWeaponScale", g_cfg.quickWeaponScale); }
+                    else if (seg == 2) { g_cfg.quickWeaponOffX = clamp_v(g_cfg.quickWeaponOffX + dir * 20, -500, 500); save_ini_setting("QuickWeaponOffX", g_cfg.quickWeaponOffX); }
+                    else if (seg == 3) { g_cfg.quickWeaponOffY = clamp_v(g_cfg.quickWeaponOffY + dir * 20, -500, 500); save_ini_setting("QuickWeaponOffY", g_cfg.quickWeaponOffY); }
+                    else if (seg == 4) { g_cfg.quickListOffX = clamp_v(g_cfg.quickListOffX + dir * 20, -500, 500); save_ini_setting("QuickListOffX", g_cfg.quickListOffX); }
+                    else if (seg == 5) { g_cfg.quickListOffY = clamp_v(g_cfg.quickListOffY + dir * 20, -500, 500); save_ini_setting("QuickListOffY", g_cfg.quickListOffY); }
                 } else if (g_hover.kind == as::HitKind::HeaderDrag) {
                     g_dragMode = 1;
                     g_dragStartX = g_px; g_dragStartY = g_py;

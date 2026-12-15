@@ -267,6 +267,16 @@ void init(const as::Config* cfg) {
 }
 
 Snapshot snapshot() { if (!g_csInit) return Snapshot(); Lock l; return g_snap; }
+
+EquippedPeek peek_equipped() {
+    EquippedPeek ep;
+    if (!g_ok) return ep;
+    void* p = player();
+    if (!p) return ep;
+    read_hands(p, ep.weaponType, ep.leftHand, ep.rightKeyword, ep.leftKeyword, ep.weaponFormId, ep.weaponName);
+    ep.valid = (ep.weaponType != -1);
+    return ep;
+}
 Result   last_result() { if (!g_csInit) return Result(); Lock l; return g_result; }
 void request_refresh(bool verify) { push_task(0, 0, 0, verify); }
 void request_switch(int cat, int style) { push_task(1, cat, style, false); }

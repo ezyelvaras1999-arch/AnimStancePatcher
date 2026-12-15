@@ -142,6 +142,30 @@ DWORD with_alpha(DWORD c, unsigned a) { return (c & 0x00FFFFFFu) | (a << 24); }
 char g_err[112] = "";
 void set_err(const char* stage, long hr) { std::snprintf(g_err, sizeof g_err, "%s failed (hr=0x%08lX)", stage, (unsigned long)hr & 0xFFFFFFFFul); }
 
+std::string dik_label(int scan) {
+    if (scan <= 0) return "None";
+    if (scan >= 59 && scan <= 68) return "F" + std::to_string(scan - 58);
+    if (scan == 87) return "F11";
+    if (scan == 88) return "F12";
+    switch (scan) {
+        case 2: return "1"; case 3: return "2"; case 4: return "3"; case 5: return "4"; case 6: return "5";
+        case 7: return "6"; case 8: return "7"; case 9: return "8"; case 10: return "9"; case 11: return "0";
+        case 12: return "-"; case 13: return "="; case 15: return "Tab";
+        case 16: return "Q"; case 17: return "W"; case 18: return "E"; case 19: return "R"; case 20: return "T";
+        case 21: return "Y"; case 22: return "U"; case 23: return "I"; case 24: return "O"; case 25: return "P";
+        case 30: return "A"; case 31: return "S"; case 32: return "D"; case 33: return "F"; case 34: return "G";
+        case 35: return "H"; case 36: return "J"; case 37: return "K"; case 38: return "L";
+        case 41: return "~"; case 42: return "LShift"; case 43: return "\\";
+        case 44: return "Z"; case 45: return "X"; case 46: return "C"; case 47: return "V"; case 48: return "B";
+        case 49: return "N"; case 50: return "M"; case 54: return "RShift";
+        case 56: return "LAlt"; case 57: return "Space"; case 58: return "Caps";
+        case 156: return "NumEnter"; case 184: return "RAlt"; case 199: return "Home";
+        case 201: return "PgUp"; case 207: return "End"; case 209: return "PgDn";
+        case 210: return "Ins"; case 211: return "Del";
+        default: return "DIK_" + std::to_string(scan);
+    }
+}
+
 void compose(Batch& b, const Model& m, const as::Layout& L) {
     const float s = L.scale;
     const as::Config& cfg = *m.cfg;
@@ -223,6 +247,39 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
         if (active) b.text(r.x + r.w - tagW - 14 * s, r.y + 14 * s, 13 * s, kGreen, "ACTIVE");
     }
     draw_scrollbar(L.styleScrollBar, L.styleTotal, L.styleVisible, L.styleScroll);
+    // quick-switch settings bar
+    b.rect(L.quickSettingsBar.x, L.quickSettingsBar.y, L.quickSettingsBar.w, L.quickSettingsBar.h, 0x701A222E);
+    const bool keyHot = m.hover.kind == as::HitKind::QuickKeyBtn;
+    b.rect(L.quickKeyBtn.x, L.quickKeyBtn.y, L.quickKeyBtn.w, L.quickKeyBtn.h, m.capturingQuickKey ? kRowSel : (keyHot ? kRowHover : kRow));
+    b.frame(L.quickKeyBtn.x, L.quickKeyBtn.y, L.quickKeyBtn.w, L.quickKeyBtn.h, 1.f * s, m.capturingQuickKey ? kGold : with_alpha(kPanelEdge, 0x80));
+    const std::string keyTxt = m.capturingQuickKey ? "Press Key" : ("Key: " + dik_label(cfg.quickHotkeyScan));
+    const float ktw = std::min(L.quickKeyBtn.w - 6 * s, b.measure(keyTxt, 12 * s));
+    b.text(L.quickKeyBtn.x + (L.quickKeyBtn.w - ktw) * .5f, L.quickKeyBtn.y + 5 * s, 12 * s, m.capturingQuickKey ? kGold : kText, keyTxt, L.quickKeyBtn.w - 6 * s);
+
+    const char* adjLabels[6] = { "Txt", "Wpn", "WX", "WY", "LX", "LY" };
+    const int adjVals[6] = { cfg.quickTextScale, cfg.quickWeaponScale, cfg.quickWeaponOffX, cfg.quickWeaponOffY, cfg.quickListOffX, cfg.quickListOffY };
+    for (int i = 0; i < 6; ++i) {
+        const as::Rect& minusB = L.adjustBtns[i * 2];
+        const as::Rect& plusB  = L.adjustBtns[i * 2 + 1];
+        const bool mHot = (m.hover.kind == as::HitKind::AdjustBtn && m.hover.index == i * 2);
+        const bool pHot = (m.hover.kind == as::HitKind::AdjustBtn && m.hover.index == i * 2 + 1);
+        b.rect(minusB.x, minusB.y, minusB.w, minusB.h, mHot ? kRowHover : kRow);
+        b.frame(minusB.x, minusB.y, minusB.w, minusB.h, 1.f * s, with_alpha(kPanelEdge, 0x70));
+        b.text(minusB.x + (minusB.w - b.measure("-", 13 * s)) * .5f, minusB.y + 4 * s, 13 * s, kText, "-");
+
+        b.rect(plusB.x, plusB.y, plusB.w, plusB.h, pHot ? kRowHover : kRow);
+        b.frame(plusB.x, plusB.y, plusB.w, plusB.h, 1.f * s, with_alpha(kPanelEdge, 0x70));
+        b.text(plusB.x + (plusB.w - b.measure("+", 13 * s)) * .5f, plusB.y + 4 * s, 13 * s, kText, "+");
+
+        char vbuf[24];
+        if (i < 2) std::snprintf(vbuf, sizeof vbuf, "%s %d%%", adjLabels[i], adjVals[i]);
+        else std::snprintf(vbuf, sizeof vbuf, "%s %d", adjLabels[i], adjVals[i]);
+        const float midX = minusB.x + minusB.w + 2 * s;
+        const float midW = std::max(8.f * s, plusB.x - midX - 2 * s);
+        const float vw = std::min(midW, b.measure(vbuf, 11.5f * s));
+        b.text(midX + (midW - vw) * .5f, minusB.y + 5 * s, 11.5f * s, kDim, vbuf, midW);
+    }
+
     // footer
     DWORD sc = kDim;
     switch (m.statusKind) { case StatusKind::Ok: sc = kGreen; break; case StatusKind::Error: sc = kRed; break; case StatusKind::Pending: sc = kBlue; break; default: break; }
@@ -404,66 +461,91 @@ void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string
 void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
     const float s = ui_scale(height);
     if (qm.kind == QuickOverlayKind::Showcase) {
+        const float ts = std::max(0.6f, std::min(1.8f, (float)qm.textScale / 100.f));
+        const float ws = std::max(0.6f, std::min(2.0f, (float)qm.weaponScale / 100.f));
+        const float wx = (float)qm.weaponOffX * s, wy = (float)qm.weaponOffY * s;
+        const float lx = (float)qm.listOffX * s, ly = (float)qm.listOffY * s;
+
         const int total = (int)qm.styles.size();
         const int vis = quick_bar_visible_rows(total);
-        const float listH = std::max(260.f * s, vis * 46.f * s + 100.f * s);
-        const float cardW = 300.f * s, listW = 410.f * s, gap = 22.f * s;
-        const float totalW = cardW + gap + listW;
-        const float leftX = ((float)width - totalW) * 0.5f;
-        const float topY = ((float)height - listH) * 0.5f;
+        const float stepH = 38.f * s * ts;
+        const float listH = std::max(180.f * s * ts, vis * stepH);
 
-        // Left: Transparent Equipped Weapon Render (no box/square behind it)
+        // Left: Box-free transparent header + 3D RunicWheel weapon render (or vector fallback)
+        const float leftCX = (float)width * 0.30f + wx;
+        const float titleY = (float)height * 0.16f + wy;
+        auto shadow_text = [&](float x, float y, float px, DWORD col, const std::string& str, float maxW = 1e9f) {
+            b.text(x + 1.6f * s, y + 1.6f * s, px, 0xE0000000, str, maxW);
+            return b.text(x, y, px, col, str, maxW);
+        };
+
+        const float titlePx = 30.f * s * ts;
+        const float twTitle = b.measure("AnimStance", titlePx);
+        shadow_text(leftCX - twTitle * 0.5f, titleY, titlePx, 0xFFF2EDE0, "AnimStance");
+
+        const std::string eqLine = "Equipped: " + (qm.weaponName.empty() ? qm.catLabel : qm.weaponName);
+        const float eqPx = 15.f * s * ts;
+        const float eqW = std::min(440.f * s * ts, b.measure(eqLine, eqPx));
+        shadow_text(leftCX - eqW * 0.5f, titleY + 38.f * s * ts, eqPx, kText, eqLine, 440.f * s * ts);
+
+        const float catPx = 13.5f * s * ts;
+        const float clW = std::min(420.f * s * ts, b.measure(qm.catLabel, catPx));
+        shadow_text(leftCX - clW * 0.5f, titleY + 59.f * s * ts, catPx, kDim, qm.catLabel, 420.f * s * ts);
+
         if (!qm.previewTex) {
-            draw_weapon_render(b, leftX + cardW * 0.5f, topY + listH * 0.40f, s * 1.15f, qm.catId);
-        }
-        const std::string& wName = qm.weaponName.empty() ? qm.catLabel : qm.weaponName;
-        const float wnW = std::min(cardW - 12 * s, b.measure(wName, 21 * s));
-        const float wnX = leftX + (cardW - wnW) * 0.5f, wnY = topY + listH - 84 * s;
-        b.text(wnX + 1.5f * s, wnY + 1.5f * s, 21 * s, 0xDD000000, wName, cardW - 12 * s);
-        b.text(wnX, wnY, 21 * s, kGold, wName, cardW - 12 * s);
-
-        const float clW = std::min(cardW - 12 * s, b.measure(qm.catLabel, 14 * s));
-        const float clX = leftX + (cardW - clW) * 0.5f, clY = topY + listH - 56 * s;
-        b.text(clX + 1.f * s, clY + 1.f * s, 14 * s, 0xDD000000, qm.catLabel, cardW - 12 * s);
-        b.text(clX, clY, 14 * s, kText, qm.catLabel, cardW - 12 * s);
-
-        if (qm.activeStyle >= 0 && qm.activeStyle < total) {
-            const std::string actTxt = "Active: " + qm.styles[qm.activeStyle].name;
-            const float acW = std::min(cardW - 12 * s, b.measure(actTxt, 13 * s));
-            const float acX = leftX + (cardW - acW) * 0.5f, acY = topY + listH - 34 * s;
-            b.text(acX + 1.f * s, acY + 1.f * s, 13 * s, 0xDD000000, actTxt, cardW - 12 * s);
-            b.text(acX, acY, 13 * s, kGreen, actTxt, cardW - 12 * s);
+            const float weapCY = titleY + 86.f * s * ts + 145.f * s * ws;
+            draw_weapon_render(b, leftCX, weapCY, s * 1.35f * ws, qm.catId);
         }
 
-        // Right: Style List for Equipped Weapon
-        const float rxPanel = leftX + cardW + gap;
-        b.rect(rxPanel - 6 * s, topY - 6 * s, listW + 12 * s, listH + 12 * s, 0x66000000);
-        b.rect(rxPanel, topY, listW, listH, kPanel);
-        b.frame(rxPanel, topY, listW, listH, 2 * s, kPanelEdge);
-        b.text(rxPanel + 18 * s, topY + 14 * s, 20 * s, kGold, "ANIMATION PACKS", listW - 36 * s);
-        b.rect(rxPanel + 16 * s, topY + 46 * s, listW - 32 * s, 1.5f * s, with_alpha(kPanelEdge, 0x80));
-
-        const float listTop = topY + 56.f * s, rowH = 42.f * s, stepH = 46.f * s;
-        const float rowW = (total > vis) ? (listW - 48.f * s) : (listW - 32.f * s);
+        // Right: Box-free floating animation pack list (matches mockup)
+        const float listX = (float)width * 0.60f + lx;
+        const float listTop = ((float)height - listH) * 0.5f + ly;
+        const float maxRowW = 460.f * s * ts;
         const int scroll = std::max(0, std::min(qm.scroll, std::max(0, total - vis)));
+
+        // Scroll Up indicator
+        if (scroll > 0) {
+            const float ux = listX + 68.f * s * ts, uy = listTop - 28.f * s * ts;
+            b.tri(ux, uy + 8.f * s * ts, ux + 5.f * s * ts, uy, ux + 10.f * s * ts, uy + 8.f * s * ts, kDim);
+            shadow_text(ux + 16.f * s * ts, uy - 2.f * s * ts, 13.f * s * ts, kDim, "Scroll Up");
+        }
+
+        const float itemPx = 20.f * s * ts;
         for (int i = 0; i < vis && scroll + i < total; ++i) {
             const int idx = scroll + i;
-            const float rx = rxPanel + 16.f * s, ry = listTop + i * stepH;
+            const float ry = listTop + i * stepH;
             const bool sel = (idx == qm.selectedIndex), act = (idx == qm.activeStyle);
-            b.rect(rx, ry, rowW, rowH, sel ? kRowSel : kRow);
-            if (sel) b.frame(rx, ry, rowW, rowH, 1.5f * s, kGold);
-            const float tagW = act ? b.measure("ACTIVE", 12 * s) + 8 * s : 0.f;
-            b.text(rx + 14 * s, ry + 10 * s, 18 * s, act ? kText : 0xFFCBC6B8, qm.styles[idx].name, rowW - 26 * s - tagW);
-            if (act) b.text(rx + rowW - tagW - 8 * s, ry + 13 * s, 12 * s, kGreen, "ACTIVE");
+            const int dist = std::abs(idx - qm.selectedIndex);
+
+            if (sel) {
+                // Gold diamond pointer on the left of selected item
+                const float dx = listX - 18.f * s * ts, dy = ry + 11.f * s * ts, r = 7.f * s * ts;
+                b.tri(dx, dy - r, dx + r, dy, dx, dy + r, kGold);
+                b.tri(dx, dy - r, dx - r, dy, dx, dy + r, kGold);
+                b.tri(dx - 2 * s, dy, dx + r + 4 * s, dy, dx, dy + r * 0.55f, 0xFF8A6B2F);
+            }
+
+            DWORD col = sel ? kGold : (act ? kGreen : with_alpha(kText, dist <= 2 ? 0xE6 : (dist <= 4 ? 0xB8 : 0x88)));
+            const std::string& nm = qm.styles[idx].name;
+            const float drawnW = shadow_text(listX, ry, itemPx, col, nm, maxRowW);
+            if (act && !sel) {
+                shadow_text(listX + drawnW + 10.f * s * ts, ry + 3.f * s * ts, 12.f * s * ts, kGreen, "(Active)");
+            } else if (act && sel) {
+                shadow_text(listX + drawnW + 10.f * s * ts, ry + 3.f * s * ts, 12.f * s * ts, kGreen, "(Active)");
+            }
         }
-        if (total > vis && vis > 0) {
-            const float sbX = rxPanel + listW - 22.f * s, sbW = 7.f * s, sbH = vis * stepH - 4.f * s;
-            b.rect(sbX, listTop, sbW, sbH, 0x601E2733);
-            const float thumbH = std::max(20.f * s, sbH * ((float)vis / (float)total));
-            const float thumbY = listTop + (sbH - thumbH) * ((float)scroll / (float)std::max(1, total - vis));
-            b.rect(sbX + 1.f * s, thumbY, sbW - 2.f * s, thumbH, with_alpha(kGold, 0xD0));
+
+        // Scroll Down indicator
+        if (scroll + vis < total) {
+            const float dx = listX + 68.f * s * ts, dy = listTop + vis * stepH + 6.f * s * ts;
+            b.tri(dx, dy, dx + 10.f * s * ts, dy, dx + 5.f * s * ts, dy + 8.f * s * ts, kDim);
+            shadow_text(dx + 16.f * s * ts, dy - 3.f * s * ts, 13.f * s * ts, kDim, "Scroll Down");
         }
-        b.text(rxPanel + 16 * s, topY + listH - 28 * s, 12 * s, kDim, "W/S/Wheel: move  |  E/Space/Start: apply  |  Esc: close", listW - 32 * s);
+
+        // Bottom inline key hints (no box)
+        const float hintY = listTop + vis * stepH + 34.f * s * ts;
+        shadow_text(listX - 24.f * s * ts, hintY, 13.f * s * ts, kDim,
+                    "[E] Equip    [W/S] Navigate    [Esc] Close", 520.f * s * ts);
     }
 
     if (qm.kind == QuickOverlayKind::QuickBar) {
@@ -598,19 +680,18 @@ as::Rect quick_bar_panel_rect(int width, int height, int totalStyles) {
 }
 
 
-int showcase_hit_test(int width, int height, int totalStyles, int scroll, float px, float py) {
+int showcase_hit_test(int width, int height, int totalStyles, int scroll, float px, float py,
+                      int textScale, int listOffX, int listOffY) {
     const float s = ui_scale(height);
+    const float ts = std::max(0.6f, std::min(1.8f, (float)textScale / 100.f));
     const int vis = quick_bar_visible_rows(totalStyles);
-    const float listH = std::max(260.f * s, vis * 46.f * s + 100.f * s);
-    const float cardW = 300.f * s, listW = 410.f * s, gap = 22.f * s;
-    const float totalW = cardW + gap + listW;
-    const float leftX = ((float)width - totalW) * 0.5f;
-    const float topY = ((float)height - listH) * 0.5f;
-    const float rxPanel = leftX + cardW + gap;
-    const float listTop = topY + 56.f * s, rowH = 42.f * s, stepH = 46.f * s;
-    const float rowW = (totalStyles > vis) ? (listW - 48.f * s) : (listW - 32.f * s);
+    const float stepH = 38.f * s * ts;
+    const float listH = std::max(180.f * s * ts, vis * stepH);
+    const float listX = (float)width * 0.60f + (float)listOffX * s;
+    const float listTop = ((float)height - listH) * 0.5f + (float)listOffY * s;
+    const float rowW = 460.f * s * ts;
     for (int i = 0; i < vis && scroll + i < totalStyles; ++i) {
-        const as::Rect r = { rxPanel + 16.f * s, listTop + i * stepH, rowW, rowH };
+        const as::Rect r = { listX - 24.f * s * ts, listTop + i * stepH, rowW + 24.f * s * ts, stepH };
         if (r.contains(px, py)) return scroll + i;
     }
     return -1;
@@ -670,14 +751,14 @@ bool draw_quick(IDirect3DDevice9* dev, int width, int height, const QuickModel& 
     if (!ok) set_err("DrawPrimitiveUP", hr);
     if (ok && qm.kind == QuickOverlayKind::Showcase && qm.previewTex) {
         const float s = ui_scale(height);
-        const int vis = quick_bar_visible_rows((int)qm.styles.size());
-        const float listH = std::max(260.f * s, vis * 46.f * s + 100.f * s);
-        const float cardW = 300.f * s, listW = 410.f * s, gap = 22.f * s;
-        const float leftX = ((float)width - (cardW + gap + listW)) * 0.5f;
-        const float topY = ((float)height - listH) * 0.5f;
-        const float side = std::min(cardW - 16.f * s, listH - 104.f * s);
-        const float px0 = leftX + (cardW - side) * 0.5f - .5f;
-        const float py0 = topY + (listH - 96.f * s - side) * 0.5f - .5f;
+        const float ts = std::max(0.6f, std::min(1.8f, (float)qm.textScale / 100.f));
+        const float ws = std::max(0.6f, std::min(2.0f, (float)qm.weaponScale / 100.f));
+        const float leftCX = (float)width * 0.30f + (float)qm.weaponOffX * s;
+        const float titleY = (float)height * 0.16f + (float)qm.weaponOffY * s;
+        const float side = 290.f * s * ws;
+        const float weapCY = titleY + 86.f * s * ts + side * 0.52f;
+        const float px0 = leftCX - side * 0.5f - .5f;
+        const float py0 = weapCY - side * 0.5f - .5f;
         const float px1 = px0 + side, py1 = py0 + side;
         const V pv[6] = {
             { px0, py0, 0.f, 1.f, 0xFFFFFFFFu, 0.f, 0.f },

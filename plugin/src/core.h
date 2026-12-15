@@ -24,6 +24,12 @@ struct Config {
     int                   quickHotkeyScan = 62; // DirectInput scan code for Quick-Switch (default 62 = F4, 0 = disabled)
     QuickSwitchMode       quickMode = QuickSwitchMode::Showcase;
     int                   slowTimePercent = 20; // 1..100; slow-mo speed while quick menu is open
+    int                   quickTextScale = 100;   // 60..180 (%)
+    int                   quickWeaponScale = 100; // 60..200 (%)
+    int                   quickWeaponOffX = 0;    // -500..500 (design px)
+    int                   quickWeaponOffY = 0;    // -500..500 (design px)
+    int                   quickListOffX = 0;      // -500..500 (design px)
+    int                   quickListOffY = 0;      // -500..500 (design px)
     std::vector<Category> categories;
 };
 
@@ -61,7 +67,7 @@ struct Rect {
 };
 struct Layout {
     float scale = 1.f;
-    Rect panel, header, catList, styleList, footer, closeBtn, resizeGrip, catScrollBar, styleScrollBar, quickModeBtns[3];
+    Rect panel, header, catList, styleList, footer, closeBtn, resizeGrip, catScrollBar, styleScrollBar, quickModeBtns[3], quickSettingsBar, quickKeyBtn, adjustBtns[12];
     std::vector<Rect> catRows, styleRows;
     int catVisible = 0, styleVisible = 0, catScroll = 0, styleScroll = 0, catTotal = 0, styleTotal = 0;
 };
@@ -71,7 +77,7 @@ Layout make_layout(float screenW, float screenH, int catCount, int styleCount, i
                    int catScroll = 0, int styleScroll = 0,
                    float customX = -1.f, float customY = -1.f, float customW = -1.f, float customH = -1.f);
 
-enum class HitKind { None, Category, Style, Close, HeaderDrag, ResizeGrip, QuickModeBtn };
+enum class HitKind { None, Category, Style, Close, HeaderDrag, ResizeGrip, QuickModeBtn, QuickKeyBtn, AdjustBtn };
 struct Hit { HitKind kind = HitKind::None; int index = -1; };
 Hit hit_test(const Layout& l, float x, float y);
 

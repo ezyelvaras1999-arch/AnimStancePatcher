@@ -86,6 +86,30 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
                 if (parse_uint(val, v) && v >= 1 && v <= 100) general->slowTimePercent = (int)v;
                 else warn(lineNo, "bad SlowTimePercent (1-100)");
             }
+            else if (iequals(key, "QuickTextScale")) {
+                uint32_t v;
+                if (parse_uint(val, v) && v >= 60 && v <= 180) general->quickTextScale = (int)v;
+            }
+            else if (iequals(key, "QuickWeaponScale")) {
+                uint32_t v;
+                if (parse_uint(val, v) && v >= 60 && v <= 200) general->quickWeaponScale = (int)v;
+            }
+            else if (iequals(key, "QuickWeaponOffX")) {
+                char* e = nullptr; long v = std::strtol(val.c_str(), &e, 10);
+                if (e != val.c_str() && *e == 0 && v >= -500 && v <= 500) general->quickWeaponOffX = (int)v;
+            }
+            else if (iequals(key, "QuickWeaponOffY")) {
+                char* e = nullptr; long v = std::strtol(val.c_str(), &e, 10);
+                if (e != val.c_str() && *e == 0 && v >= -500 && v <= 500) general->quickWeaponOffY = (int)v;
+            }
+            else if (iequals(key, "QuickListOffX")) {
+                char* e = nullptr; long v = std::strtol(val.c_str(), &e, 10);
+                if (e != val.c_str() && *e == 0 && v >= -500 && v <= 500) general->quickListOffX = (int)v;
+            }
+            else if (iequals(key, "QuickListOffY")) {
+                char* e = nullptr; long v = std::strtol(val.c_str(), &e, 10);
+                if (e != val.c_str() && *e == 0 && v >= -500 && v <= 500) general->quickListOffY = (int)v;
+            }
         } else if (cur) {
             if (iequals(key, "Label")) { if (!val.empty()) cur->label = val; }
             else if (starts_with_i(key, "Style")) {
@@ -354,7 +378,7 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
 
     const int defaultRows = std::max(3, std::min(kMaxRows, std::max(sizeRows, std::max(catCount, styleCount))));
     float pw = (customW > 0.f) ? customW : (880.f * s);
-    float ph = (customH > 0.f) ? customH : ((200.f + defaultRows * 52.f) * s);
+    float ph = (customH > 0.f) ? customH : ((238.f + defaultRows * 52.f) * s);
     pw = std::max(600.f * s, std::min(pw, sw - 16.f));
     ph = std::max(380.f * s, std::min(ph, sh - 16.f));
 
@@ -373,8 +397,8 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
     l.resizeGrip = { px + pw - 26.f * s, py + ph - 26.f * s, 26.f * s, 26.f * s };
 
     const float listTop = py + 96.f * s;
-    const float listH = std::max(52.f * s, ph - 200.f * s);
-    const int visRows = std::max(3, (int)std::floor(listH / (52.f * s)));
+    const float listH = std::max(52.f * s, ph - 238.f * s);
+    const int visRows = std::max(3, (int)std::floor(listH / (52.f * s) + 0.01f));
 
     const float catW = std::min(320.f * s, pw * 0.36f);
     const float styleX = px + 24.f * s + catW + 24.f * s;
@@ -382,6 +406,17 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
 
     l.catList = { px + 24.f * s, listTop, catW, visRows * 52.f * s };
     l.styleList = { styleX, listTop, styleW, visRows * 52.f * s };
+    l.quickSettingsBar = { px + 24.f * s, py + ph - 130.f * s, pw - 48.f * s, 32.f * s };
+    float sx = l.quickSettingsBar.x;
+    const float sy = l.quickSettingsBar.y + 4.f * s, bh = 24.f * s, bw = 20.f * s;
+    l.quickKeyBtn = { sx, sy, 92.f * s, bh };
+    sx += 100.f * s;
+    const float segW = (l.quickSettingsBar.w - 100.f * s) / 6.f;
+    for (int i = 0; i < 6; ++i) {
+        const float cellX = sx + i * segW;
+        l.adjustBtns[i * 2]     = { cellX + segW - 2 * bw - 6.f * s, sy, bw, bh };
+        l.adjustBtns[i * 2 + 1] = { cellX + segW - bw - 4.f * s,     sy, bw, bh };
+    }
     l.footer = { px + 24.f * s, py + ph - 92.f * s, pw - 48.f * s, 76.f * s };
 
     l.catTotal = catCount;
@@ -411,6 +446,9 @@ Hit hit_test(const Layout& l, float x, float y) {
     if (l.closeBtn.contains(x, y)) return { HitKind::Close, 0 };
     for (int i = 0; i < 3; ++i)
         if (l.quickModeBtns[i].contains(x, y)) return { HitKind::QuickModeBtn, i };
+    if (l.quickKeyBtn.contains(x, y)) return { HitKind::QuickKeyBtn, 0 };
+    for (int i = 0; i < 12; ++i)
+        if (l.adjustBtns[i].contains(x, y)) return { HitKind::AdjustBtn, i };
     if (l.resizeGrip.contains(x, y)) return { HitKind::ResizeGrip, 0 };
     if (l.header.contains(x, y)) return { HitKind::HeaderDrag, 0 };
     for (size_t i = 0; i < l.catRows.size(); ++i)
