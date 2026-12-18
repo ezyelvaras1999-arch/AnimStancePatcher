@@ -122,19 +122,27 @@ void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
     }
 
     void* left = *(void**)((uint8_t*)process + 0x68);                    // equippedObject[left]
-    if (!left) {
-        outLeft = as::LeftHandKind::Empty;
-    } else if (readable(left, 0x20)) {
-        uint8_t ft = *((uint8_t*)left + 0x12);
-        if (ft == 0x29) {
+    void* leftSpell = *(void**)((uint8_t*)p + 0x118);                    // Actor::equippedSpell[left] (verified TESV.exe 1.9.32.0)
+
+    if (left && readable(left, 0x20)) {
+        const uint8_t leftFt = *((uint8_t*)left + 0x12);
+        if (leftFt == 0x29) {
             outLeft = as::LeftHandKind::Weapon;
             outLeftKw = read_weapon_keyword(left);
-        } else if (ft == 0x1A) {
+        } else if (leftFt == 0x1A) {
             outLeft = as::LeftHandKind::Shield;                          // TESObjectARMO in left hand = Shield
-        } else if (ft == 0x16 || ft == 0x17) {
+        } else if (leftFt == 0x16 || leftFt == 0x17) {
             outLeft = as::LeftHandKind::Magic;                           // Spell / Scroll
         } else {
             outLeft = as::LeftHandKind::Other;
+        }
+    }
+    // Skyrim LE stores equipped left-hand spells at Actor+0x118 even when process+0x68 is null or non-spell.
+    if (outLeft != as::LeftHandKind::Weapon && outLeft != as::LeftHandKind::Shield &&
+        leftSpell && readable(leftSpell, 0x20)) {
+        const uint8_t spellFt = *((uint8_t*)leftSpell + 0x12);
+        if (spellFt == 0x16 || spellFt == 0x17) {
+            outLeft = as::LeftHandKind::Magic;
         }
     }
 }

@@ -117,6 +117,12 @@ int equipped_category_from_peek(const game::EquippedPeek& ep) {
     if (exact && *exact) {
         int idx = as::find_category(g_cfg, exact);
         if (idx >= 0) return idx;
+        static std::string lastMiss;
+        if (lastMiss != exact) {
+            lastMiss = exact;
+            aslog("hands: exact category '%s' not configured (no styles); falling back to 1H base (rightType=%d leftHand=%d)",
+                  exact, ep.weaponType, (int)ep.leftHand);
+        }
     }
     return as::find_category(g_cfg, as::category_for_weapon_type(ep.weaponType));
 }
