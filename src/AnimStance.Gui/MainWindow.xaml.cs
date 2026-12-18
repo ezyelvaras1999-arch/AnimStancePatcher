@@ -43,8 +43,25 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
     public string TargetFilePath { get; init; } = string.Empty;
     public IReadOnlyList<string> AllTargetFilePaths { get; init; } = Array.Empty<string>();
     public string RelativeTarget { get; init; } = string.Empty;
-    public string CategoryId { get; init; } = "OneHandSword";
-    public string CombinationLabel { get; init; } = "Sword 1H";
+    private string _categoryId = "OneHandSword";
+    private string _combinationLabel = "Sword 1H";
+    private string _manualBadge = string.Empty;
+
+    public string CategoryId
+    {
+        get => _categoryId;
+        set { if (_categoryId != value) { _categoryId = value; OnPropertyChanged(); } }
+    }
+    public string CombinationLabel
+    {
+        get => _combinationLabel;
+        set { if (_combinationLabel != value) { _combinationLabel = value; OnPropertyChanged(); } }
+    }
+    public string ManualBadge
+    {
+        get => _manualBadge;
+        set { if (_manualBadge != value) { _manualBadge = value; OnPropertyChanged(); } }
+    }
     public bool IsSpecificWeapon { get; init; }
     public bool AlreadyPatched { get; init; }
     public uint? ExistingEffectId { get; init; }
@@ -74,6 +91,36 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
 }
 
+public sealed class WeaponClassDropItem : INotifyPropertyChanged
+{
+    private int _assignedCount;
+    public string CategoryId { get; init; } = string.Empty;
+    public string Label { get; init; } = string.Empty;
+    public string HandTag { get; init; } = string.Empty;
+    public bool IsTwoHand { get; init; }
+    public bool IsOneHand { get; init; }
+
+    public int AssignedCount
+    {
+        get => _assignedCount;
+        set
+        {
+            if (_assignedCount != value)
+            {
+                _assignedCount = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(AssignedCountText));
+            }
+        }
+    }
+
+    public string AssignedCountText => _assignedCount > 0 ? $"[{_assignedCount}]" : string.Empty;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? prop = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+}
+
 public partial class MainWindow : Window
 {
     private static readonly Brush WhiteBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
@@ -88,11 +135,17 @@ public partial class MainWindow : Window
     private bool _loadingHotkey;
     private bool _isListExpanded;
     private bool _isEditingCell;
+    private bool _isManualMode;
+    private Point _dragStartPt;
+    private readonly ObservableCollection<WeaponClassDropItem> _manualClasses = new();
 
     public MainWindow()
     {
         InitializeComponent();
         CandidatesGrid.ItemsSource = _allCandidates;
+        ManualPacksList.ItemsSource = _allCandidates;
+        ManualClassesList.ItemsSource = _manualClasses;
+        InitManualClasses();
 
         string exeDir = AppDomain.CurrentDomain.BaseDirectory;
         _detectedEnv = ModManagerLocator.Detect(exeDir);
@@ -486,6 +539,264 @@ public partial class MainWindow : Window
         okBtn.Click += (_, _) => win.Close();
         Grid.SetRow(okBtn, 1);
         root.Children.Add(okBtn);
+
+        win.Content = root;
+        win.ShowDialog();
+    }
+
+    private static bool IsTwoHandCategory(string catId) =>
+        catId is "TwoHandSword" or "TwoHandAxe" or "TwoHandWarhammer" or "AAPike" or "AAHalberd" or "AAQtrStaff";
+
+    private static bool IsOneHandCategory(string catId) =>
+        catId is "OneHandSword" or "DualSword" or "SwordShield" or "SwordMagic"
+              or "Dagger" or "DualDagger" or "DaggerShield" or "DaggerMagic"
+              or "OneHandAxe" or "DualAxe" or "AxeShield" or "AxeMagic"
+              or "OneHandMace" or "DualMace" or "MaceShield" or "MaceMagic"
+              or "AARapier" or "AADualRapier" or "AAClaw";
+
+    private void InitManualClasses()
+    {
+        _manualClasses.Clear();
+        foreach (string catId in WeaponTables.CategoryOrder)
+        {
+            string lbl = WeaponTables.CategoryLabels.TryGetValue(catId, out var l) ? l : catId;
+            bool is2h = IsTwoHandCategory(catId);
+            bool is1h = IsOneHandCategory(catId);
+            string tag = is2h ? "2H" : (is1h ? "1H" : (catId is "Bow" or "Crossbow" ? "Ranged" : "Other"));
+            _manualClasses.Add(new WeaponClassDropItem
+            {
+                CategoryId = catId,
+                Label = lbl,
+                HandTag = tag,
+                IsTwoHand = is2h,
+                IsOneHand = is1h
+            });
+        }
+    }
+
+    private void RefreshManualClassCounts()
+    {
+        foreach (var cls in _manualClasses)
+        {
+            cls.AssignedCount = _allCandidates.Count(c => c.Selected &&
+                string.Equals(c.CategoryId, cls.CategoryId, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private void ManualModeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _isManualMode = !_isManualMode;
+        if (_isManualMode)
+        {
+            CandidatesGrid.Visibility = Visibility.Collapsed;
+            ManualPanel.Visibility = Visibility.Visible;
+            ManualModeBtn.Content = _lang == "pt-BR" ? "Modo Automático" : (_lang == "es" ? "Modo Automático" : "Auto Mode");
+            ManualModeBtn.Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x3A, 0x8A));
+            RefreshManualClassCounts();
+        }
+        else
+        {
+            ManualPanel.Visibility = Visibility.Collapsed;
+            CandidatesGrid.Visibility = Visibility.Visible;
+            ManualModeBtn.Content = _lang == "pt-BR" ? "Modo Manual (Arrastar)" : (_lang == "es" ? "Modo Manual (Arrastrar)" : "Manual Mode (Drag)");
+            ManualModeBtn.Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x1B, 0x33));
+        }
+    }
+
+    private void ManualPacksList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ManualPacksList.SelectedItem is PatchCandidateItem item)
+        {
+            EditMenuNameBox.Text = item.MenuName;
+            UpdatePreviewsForItem(item);
+        }
+    }
+
+    private void ManualPacksList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragStartPt = e.GetPosition(null);
+    }
+
+    private void ManualPacksList_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        Point cur = e.GetPosition(null);
+        Vector diff = _dragStartPt - cur;
+        if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance)
+            return;
+
+        if (ManualPacksList.SelectedItem is PatchCandidateItem item)
+        {
+            DragDrop.DoDragDrop(ManualPacksList, new DataObject(typeof(PatchCandidateItem), item), DragDropEffects.Move);
+        }
+    }
+
+    private void ManualClass_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(typeof(PatchCandidateItem)) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void ManualClass_Drop(object sender, DragEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not string targetCat) return;
+        if (!e.Data.GetDataPresent(typeof(PatchCandidateItem))) return;
+        if (e.Data.GetData(typeof(PatchCandidateItem)) is not PatchCandidateItem item) return;
+
+        bool src2h = IsTwoHandCategory(item.CategoryId);
+        bool src1h = IsOneHandCategory(item.CategoryId);
+        bool dst2h = IsTwoHandCategory(targetCat);
+        bool dst1h = IsOneHandCategory(targetCat);
+        string targetLabel = WeaponTables.CategoryLabels.TryGetValue(targetCat, out var tl) ? tl : targetCat;
+
+        if ((src2h && dst1h) || (src1h && dst2h))
+        {
+            string warnTitle = _lang == "pt-BR" ? "Aviso de Classe Incompatível" : (_lang == "es" ? "Aviso de Clase Incompatible" : "Class Mismatch Warning");
+            string warnMsg = _lang == "pt-BR"
+                ? $"Você está tentando atribuir uma animação '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) para a classe '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\nDeseja continuar mesmo assim?"
+                : (_lang == "es"
+                    ? $"Estás intentando asignar una animación '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) a la clase '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\n¿Deseas continuar de todos modos?"
+                    : $"You are assigning a '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) animation to '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\nDo you want to continue anyway?");
+            if (MessageBox.Show(this, warnMsg, warnTitle, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                return;
+        }
+
+        item.CategoryId = targetCat;
+        item.CombinationLabel = targetLabel;
+        item.Selected = true;
+        item.ManualBadge = $"→ {targetLabel}";
+        item.StatusLabel = _lang == "pt-BR" ? $"Atribuído: {targetLabel}" : (_lang == "es" ? $"Asignado: {targetLabel}" : $"Assigned: {targetLabel}");
+        RefreshManualClassCounts();
+        UpdatePreviewsForItem(item);
+        SetStatus(_lang == "pt-BR" ? $"'{item.MenuName}' atribuído para {targetLabel}. Clique em Aplicar quando terminar."
+            : (_lang == "es" ? $"'{item.MenuName}' asignado a {targetLabel}."
+            : $"'{item.MenuName}' assigned to {targetLabel}. Click Apply when done."), false);
+    }
+
+    private void ManageAddedBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshRegistryState();
+        var win = new Window
+        {
+            Title = _lang == "pt-BR" ? "Packs Já Adicionados — Editar ou Remover"
+                : (_lang == "es" ? "Packs Ya Añadidos — Editar o Quitar"
+                : "Already Added Packs — Edit or Remove"),
+            Owner = this,
+            Width = 760,
+            Height = 480,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(0x07, 0x0A, 0x10)),
+            Foreground = WhiteBrush,
+            ResizeMode = ResizeMode.CanResize
+        };
+
+        var root = new Grid { Margin = new Thickness(14) };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var list = new ObservableCollection<RegisteredStyle>(_registry.Styles);
+        var dg = new DataGrid
+        {
+            ItemsSource = list,
+            AutoGenerateColumns = false,
+            IsReadOnly = true,
+            SelectionMode = DataGridSelectionMode.Single,
+            Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x0E, 0x17)),
+            Foreground = WhiteBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x2B, 0x4A)),
+            GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+            HorizontalGridLinesBrush = new SolidColorBrush(Color.FromRgb(0x17, 0x25, 0x42)),
+            HeadersVisibility = DataGridHeadersVisibility.Column
+        };
+        dg.Columns.Add(new DataGridTextColumn { Header = "Slot", Binding = new System.Windows.Data.Binding("Slot"), Width = 54 });
+        dg.Columns.Add(new DataGridTextColumn { Header = _lang == "pt-BR" ? "Nome" : "Name", Binding = new System.Windows.Data.Binding("StyleName"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        dg.Columns.Add(new DataGridTextColumn { Header = _lang == "pt-BR" ? "Classe" : "Class", Binding = new System.Windows.Data.Binding("CategoryId"), Width = 140 });
+        dg.Columns.Add(new DataGridTextColumn { Header = _lang == "pt-BR" ? "Arquivo" : "File", Binding = new System.Windows.Data.Binding("SourceFile"), Width = 190 });
+        Grid.SetRow(dg, 0);
+        root.Children.Add(dg);
+
+        var bar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var nameBox = new TextBox { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var catBox = new ComboBox
+        {
+            Margin = new Thickness(0, 0, 8, 0),
+            Background = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            Foreground = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        foreach (string cid in WeaponTables.CategoryOrder)
+            catBox.Items.Add(cid);
+        if (catBox.Items.Count > 0) catBox.SelectedIndex = 0;
+
+        dg.SelectionChanged += (_, _) =>
+        {
+            if (dg.SelectedItem is RegisteredStyle rs)
+            {
+                nameBox.Text = rs.StyleName;
+                catBox.SelectedItem = rs.CategoryId;
+            }
+        };
+
+        var saveBtn = new Button
+        {
+            Content = _lang == "pt-BR" ? "Alterar Classe / Nome" : (_lang == "es" ? "Cambiar Clase / Nombre" : "Save Class / Name"),
+            Margin = new Thickness(0, 0, 6, 0),
+            Padding = new Thickness(12, 6, 12, 6),
+            Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB))
+        };
+        saveBtn.Click += (_, _) =>
+        {
+            if (dg.SelectedItem is not RegisteredStyle rs) return;
+            string newCat = catBox.SelectedItem?.ToString() ?? rs.CategoryId;
+            string newName = string.IsNullOrWhiteSpace(nameBox.Text) ? rs.StyleName : nameBox.Text.Trim();
+            if (StanceRegistry.UpdateFragmentCategoryAndName(rs, newCat, newName))
+            {
+                RefreshRegistryState();
+                list.Clear();
+                foreach (var s in _registry.Styles) list.Add(s);
+                SetStatus(_lang == "pt-BR" ? $"Atualizado: '{newName}' -> {newCat}." : $"Updated: '{newName}' -> {newCat}.", false);
+            }
+        };
+
+        var delBtn = new Button
+        {
+            Content = _lang == "pt-BR" ? "Remover" : (_lang == "es" ? "Quitar" : "Remove"),
+            Padding = new Thickness(12, 6, 12, 6),
+            Background = new SolidColorBrush(Color.FromRgb(0x7F, 0x1D, 0x1D)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44))
+        };
+        delBtn.Click += (_, _) =>
+        {
+            if (dg.SelectedItem is not RegisteredStyle rs) return;
+            string confirm = _lang == "pt-BR"
+                ? $"Remover o pack '{rs.StyleName}' ({rs.SourceFile}) do menu KHA-OS?\nO slot {rs.Slot} será liberado."
+                : $"Remove pack '{rs.StyleName}' ({rs.SourceFile}) from the KHA-OS menu?\nSlot {rs.Slot} will be freed.";
+            if (MessageBox.Show(win, confirm, T("WarningTitle"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                return;
+            StanceRegistry.RemoveFragment(rs);
+            RefreshRegistryState();
+            list.Clear();
+            foreach (var s in _registry.Styles) list.Add(s);
+            SetStatus(_lang == "pt-BR" ? $"Removido: '{rs.StyleName}'." : $"Removed: '{rs.StyleName}'.", false);
+        };
+
+        Grid.SetColumn(nameBox, 0);
+        Grid.SetColumn(catBox, 1);
+        Grid.SetColumn(saveBtn, 2);
+        Grid.SetColumn(delBtn, 3);
+        bar.Children.Add(nameBox);
+        bar.Children.Add(catBox);
+        bar.Children.Add(saveBtn);
+        bar.Children.Add(delBtn);
+
+        Grid.SetRow(bar, 1);
+        root.Children.Add(bar);
 
         win.Content = root;
         win.ShowDialog();

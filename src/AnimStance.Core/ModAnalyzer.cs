@@ -406,6 +406,12 @@ public static class ModAnalyzer
 
         if (!hasExplicitRight)
         {
+            // In Skyrim, bows (7) and crossbows (9) are commonly checked on the left hand (e.g. IsEquippedLeftType(7) in SupremeArcher).
+            if (leftTypes.Contains(7))
+                return new CombatClassification(true, "Bow", "Bow", string.Empty, isSpecific);
+            if (leftTypes.Contains(9))
+                return new CombatClassification(true, "Crossbow", "Crossbow", string.Empty, isSpecific);
+
             // Try keyword / hint / hkx fallback before rejecting
             var fallback = ClassifyByKeywordsOrFiles(body, hintName, hkxFileNames, isOar: false, isSpecific);
             return fallback;
@@ -460,6 +466,11 @@ public static class ModAnalyzer
         bool hasExplicitRight = rightTypes.Any(v => v >= 0 && v <= 10);
         if (!hasExplicitRight)
         {
+            if (leftTypes.Contains(7))
+                return new CombatClassification(true, "Bow", "Bow", string.Empty, isSpecific);
+            if (leftTypes.Contains(9))
+                return new CombatClassification(true, "Crossbow", "Crossbow", string.Empty, isSpecific);
+
             if (hasNonCombatCond && !hasCombatCond)
                 return new CombatClassification(false, string.Empty, string.Empty, "Animação de locomoção/cenário (sem arma)", isSpecific);
 

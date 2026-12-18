@@ -15,7 +15,8 @@ public sealed record RegisteredStyle(
     string CategoryId,
     string StyleName,
     string SourceFile,
-    int? PackNumber);
+    int? PackNumber,
+    string FullFilePath = "");
 
 public sealed class RegistrySnapshot
 {
@@ -178,7 +179,8 @@ public static class StanceRegistry
                             CategoryId: currentCategory,
                             StyleName: ms.Groups[2].Value.Trim(),
                             SourceFile: fileName,
-                            PackNumber: packNum));
+                            PackNumber: packNum,
+                            FullFilePath: filePath));
                     }
                 }
             }
@@ -244,5 +246,83 @@ public static class StanceRegistry
         string fullPath = Path.Combine(fragDir, fileName);
         File.WriteAllText(fullPath, string.Join("\n", lines) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return fullPath;
+    }
+
+    /// <summary>
+    /// Updates the weapon class (category) and/or display name of an already-registered fragment in AnimStance.d.
+    /// </summary>
+    public static bool UpdateFragmentCategoryAndName(RegisteredStyle style, string newCategoryId, string newStyleName)
+    {
+        if (string.IsNullOrWhiteSpace(style.FullFilePath) || !File.Exists(style.FullFilePath))
+            return false;
+
+        string catLabel = WeaponTables.CategoryLabels.TryGetValue(newCategoryId, out var lbl) ? lbl : newCategoryId;
+        var lines = File.ReadAllLines(style.FullFilePath, Encoding.UTF8).ToList();
+        bool inTargetSection = false;
+        bool updatedHeader = false;
+        bool updatedLabel = false;
+
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string trimmed = lines[i].Trim();
+            if (trimmed.StartsWith("; name:", StringComparison.OrdinalIgnoreCase))
+            {
+                lines[i] = $"; name: {newStyleName}";
+                continue;
+            }
+            if (trimmed.StartsWith("[Category.", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(']'))
+            {
+                string secCat = trimmed["[Category.".Length..^1].Trim();
+                if (secCat.Equals(style.CategoryId, StringComparison.OrdinalIgnoreCase) && !updatedHeader)
+                {
+                    lines[i] = $"[Category.{newCategoryId}]";
+                    inTargetSection = true;
+                    updatedHeader = true;
+                    continue;
+                }
+                inTargetSection = false;
+                continue;
+            }
+            if (inTargetSection)
+            {
+                if (trimmed.StartsWith("Label=", StringComparison.OrdinalIgnoreCase) && !updatedLabel)
+                {
+                    lines[i] = $"Label={catLabel}";
+                    updatedLabel = true;
+                    continue;
+                }
+                var ms = RxStyle.Match(trimmed);
+                if (ms.Success && SlotPool.TryParseHexOrDec(ms.Groups[3].Value, out uint sid) && sid == style.SpellFormId)
+                {
+                    lines[i] = $"Style{ms.Groups[1].Value}={newStyleName}|0x{style.SpellFormId:X}";
+                }
+            }
+        }
+
+        if (!updatedHeader) return false;
+        File.WriteAllText(style.FullFilePath, string.Join("\n", lines) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return true;
+    }
+
+    /// <summary>
+    /// Removes a fragment file from AnimStance.d and returns any "; patched:" relative paths it recorded.
+    /// </summary>
+    public static List<string> RemoveFragment(RegisteredStyle style)
+    {
+        var patched = new List<string>();
+        if (string.IsNullOrWhiteSpace(style.FullFilePath) || !File.Exists(style.FullFilePath))
+            return patched;
+
+        foreach (string rawLine in File.ReadAllLines(style.FullFilePath, Encoding.UTF8))
+        {
+            var m = RxPatchedComment.Match(rawLine.Trim());
+            if (m.Success)
+            {
+                string norm = NormalizeRelativePath(m.Groups[1].Value);
+                if (!string.IsNullOrEmpty(norm)) patched.Add(norm);
+            }
+        }
+        File.Delete(style.FullFilePath);
+        return patched;
     }
 }

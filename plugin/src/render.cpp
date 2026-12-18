@@ -21,14 +21,17 @@ constexpr DWORD  kFVF = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 struct V { float x, y, z, rhw; DWORD c; float u, v; };
 
 IDirect3DTexture9* g_tex = nullptr;
+IDirect3DTexture9* g_listTex = nullptr;
 IDirect3DDevice9*  g_texDev = nullptr;
 float              g_adv[256];
+float              g_listAdv[256];
 bool               g_fontTried = false;
 
 const DWORD kPanel = 0xF2131920, kPanelEdge = 0xFFB89A5A, kGold = 0xFFD9BE7F, kText = 0xFFEDE7D6, kDim = 0xFF9AA3AD;
 const DWORD kRow = 0xB01E2733, kRowSel = 0xE02E4256, kRowHover = 0xD0263446, kGreen = 0xFF8FD18F, kRed = 0xFFE58A8A, kBlue = 0xFF9CC4EA;
 
-bool build_font(IDirect3DDevice9* dev) {
+bool build_font_atlas(IDirect3DDevice9* dev, const wchar_t* const* faces, int faceCount, int weight,
+                      IDirect3DTexture9** outTex, float outAdv[256]) {
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return false;
     BITMAPINFO bi; std::memset(&bi, 0, sizeof bi);
@@ -38,10 +41,10 @@ bool build_font(IDirect3DDevice9* dev) {
     HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (!bmp || !bits) { DeleteDC(dc); return false; }
     HGDIOBJ oldBmp = SelectObject(dc, bmp);
-    const wchar_t* faces[] = { L"Segoe UI", L"Arial", L"Tahoma" };
     HFONT font = nullptr;
-    for (const wchar_t* f : faces) {
-        font = CreateFontW(-kFontPx, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, f);
+    for (int i = 0; i < faceCount; ++i) {
+        font = CreateFontW(-kFontPx, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, faces[i]);
         if (font) break;
     }
     HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
@@ -49,19 +52,20 @@ bool build_font(IDirect3DDevice9* dev) {
     SetTextColor(dc, RGB(255, 255, 255));
     std::memset(bits, 0, (size_t)kTex * kTex * 4);
     for (int ch = 0x20; ch < 256; ++ch) {
-        if (ch == kSolid || (ch >= 0x7F && ch < 0xA0)) { g_adv[ch] = 0; continue; }
+        if (ch == kSolid || (ch >= 0x7F && ch < 0xA0)) { outAdv[ch] = 0; continue; }
         const int cx = (ch % kGrid) * kCell, cy = (ch / kGrid) * kCell;
         wchar_t wc = (wchar_t)ch;
         TextOutW(dc, cx + 4, cy + 2, &wc, 1);
         ABC abc;
-        if (GetCharABCWidthsW(dc, wc, wc, &abc)) g_adv[ch] = (float)(abc.abcA + (int)abc.abcB + abc.abcC);
-        else { SIZE sz; GetTextExtentPoint32W(dc, &wc, 1, &sz); g_adv[ch] = (float)sz.cx; }
+        if (GetCharABCWidthsW(dc, wc, wc, &abc)) outAdv[ch] = (float)(abc.abcA + (int)abc.abcB + abc.abcC);
+        else { SIZE sz; GetTextExtentPoint32W(dc, &wc, 1, &sz); outAdv[ch] = (float)sz.cx; }
     }
     GdiFlush();
-    bool ok = SUCCEEDED(dev->CreateTexture(kTex, kTex, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_tex, nullptr)) && g_tex;
+    IDirect3DTexture9* tex = nullptr;
+    bool ok = SUCCEEDED(dev->CreateTexture(kTex, kTex, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr)) && tex;
     if (ok) {
         D3DLOCKED_RECT lr;
-        if (SUCCEEDED(g_tex->LockRect(0, &lr, nullptr, 0))) {
+        if (SUCCEEDED(tex->LockRect(0, &lr, nullptr, 0))) {
             const uint32_t* src = (const uint32_t*)bits;
             for (int y = 0; y < kTex; ++y) {
                 uint32_t* dst = (uint32_t*)((uint8_t*)lr.pBits + (size_t)y * lr.Pitch);
@@ -71,23 +75,36 @@ bool build_font(IDirect3DDevice9* dev) {
                     dst[x] = (a << 24) | 0x00FFFFFFu;
                 }
             }
-            const int sx = (kSolid % kGrid) * kCell, sy = (kSolid / kGrid) * kCell;      // solid cell, fully opaque
+            const int sx = (kSolid % kGrid) * kCell, sy = (kSolid / kGrid) * kCell;
             for (int y = 0; y < kCell; ++y) {
                 uint32_t* dst = (uint32_t*)((uint8_t*)lr.pBits + (size_t)(sy + y) * lr.Pitch) + sx;
                 for (int x = 0; x < kCell; ++x) dst[x] = 0xFFFFFFFFu;
             }
-            g_tex->UnlockRect(0);
+            tex->UnlockRect(0);
         } else ok = false;
     }
     if (oldFont) SelectObject(dc, oldFont);
     if (font) DeleteObject(font);
     SelectObject(dc, oldBmp); DeleteObject(bmp); DeleteDC(dc);
-    if (!ok && g_tex) { g_tex->Release(); g_tex = nullptr; }
+    if (!ok && tex) { tex->Release(); tex = nullptr; }
+    *outTex = tex;
     return ok;
+}
+
+bool build_font(IDirect3DDevice9* dev) {
+    const wchar_t* titleFaces[] = { L"Georgia", L"Palatino Linotype", L"Book Antiqua", L"Times New Roman", L"Segoe UI" };
+    const wchar_t* listFaces[]  = { L"Trebuchet MS", L"Calibri", L"Verdana", L"Segoe UI", L"Arial" };
+    if (!build_font_atlas(dev, titleFaces, 5, 600, &g_tex, g_adv)) return false;
+    if (!build_font_atlas(dev, listFaces, 5, FW_NORMAL, &g_listTex, g_listAdv)) {
+        g_listTex = g_tex;
+        std::memcpy(g_listAdv, g_adv, sizeof(g_adv));
+    }
+    return true;
 }
 
 struct Batch {
     std::vector<V> v;
+    const float* fontAdv = g_adv;
     void tri(float x0, float y0, float x1, float y1, float x2, float y2, DWORD c) {
         const float u = ((kSolid % kGrid) * kCell + kCell * .5f) / kTex, w = ((kSolid / kGrid) * kCell + kCell * .5f) / kTex;
         const float px[3] = { x0, x1, x2 }, py[3] = { y0, y1, y2 };
@@ -108,7 +125,7 @@ struct Batch {
     float measure(const std::string& s, float px) {
         px = std::max(px, kMinPx);
         float w = 0; const float k = px / kFontPx;
-        for (uint32_t ch : as::utf8_to_latin1(s)) w += g_adv[(ch < 0x20 || ch > 255) ? '?' : ch] * k;
+        for (uint32_t ch : as::utf8_to_latin1(s)) w += fontAdv[(ch < 0x20 || ch > 255) ? '?' : ch] * k;
         return w;
     }
     // Draws UTF-8 text with its top-left at (x, y); trims with "..." beyond maxW. Returns the drawn width.
@@ -116,15 +133,15 @@ struct Batch {
         px = std::max(px, kMinPx);                           // never smaller than readable, even on small screens
         std::vector<uint32_t> cps = as::utf8_to_latin1(s);
         const float k = px / kFontPx;
-        float total = 0; for (uint32_t ch : cps) total += g_adv[(ch < 0x20 || ch > 255) ? '?' : ch] * k;
+        float total = 0; for (uint32_t ch : cps) total += fontAdv[(ch < 0x20 || ch > 255) ? '?' : ch] * k;
         bool cut = total > maxW;
-        const float dotsW = 3 * g_adv['.'] * k;
+        const float dotsW = 3 * fontAdv['.'] * k;
         float cx = x;
         for (uint32_t ch : cps) {
             if (ch < 0x20 || ch > 255) ch = '?';
             if (ch == kSolid || (ch >= 0x7F && ch < 0xA0)) ch = '?';
-            const float adv = g_adv[ch] * k;
-            if (cut && cx + adv + dotsW > x + maxW) { for (int i = 0; i < 3; ++i) { glyph('.', cx, y, k, c); cx += g_adv['.'] * k; } return cx - x; }
+            const float adv = fontAdv[ch] * k;
+            if (cut && cx + adv + dotsW > x + maxW) { for (int i = 0; i < 3; ++i) { glyph('.', cx, y, k, c); cx += fontAdv['.'] * k; } return cx - x; }
             glyph(ch, cx, y, k, c);
             cx += adv;
         }
@@ -343,122 +360,203 @@ void draw_rot_rect(Batch& b, float cx, float cy, float len, float wid, float ang
     b.tri(x0, y0, x2, y2, x3, y3, c);
 }
 
+void draw_disc(Batch& b, float cx, float cy, float r, DWORD col, int segs = 20) {
+    const float twoPi = 6.28318530718f;
+    for (int k = 0; k < segs; ++k) {
+        float a0 = twoPi * k / segs, a1 = twoPi * (k + 1) / segs;
+        b.tri(cx, cy, cx + std::cos(a0) * r, cy + std::sin(a0) * r,
+              cx + std::cos(a1) * r, cy + std::sin(a1) * r, col);
+    }
+}
+
 void draw_sword_shape(Batch& b, float cx, float cy, float s, float scaleLen, float ang, bool thin) {
-    const DWORD blade = 0xFFD8E0E8, edge = 0xFFFFFFFF, guard = kGold, grip = 0xFF5A3820;
+    const DWORD shadow = 0x55000000;
+    const DWORD bladeDark = 0xFF8C97A4, bladeMid = 0xFFD2DBE4, bladeHi = 0xFFF7FBFF, fuller = 0xFF6B7786;
+    const DWORD guardDark = 0xFF8C6B2D, guardGold = 0xFFE3C479, grip = 0xFF4D2E18, gripWrap = 0xFF7B4E2D;
     const float ca = std::cos(ang), sa = std::sin(ang);
-    const float bw = (thin ? 8.f : 14.f) * s;
-    const float bl = 115.f * s * scaleLen;
-    draw_rot_rect(b, cx + ca * 18.f * s, cy + sa * 18.f * s, bl, bw, ang, blade);
-    draw_rot_rect(b, cx + ca * 18.f * s, cy + sa * 18.f * s, bl * 0.94f, bw * 0.25f, ang, edge);
-    // Tip
-    const float tipBaseX = cx + ca * (18.f * s + bl * 0.5f), tipBaseY = cy + sa * (18.f * s + bl * 0.5f);
-    const float nx = -sa * bw * 0.5f, ny = ca * bw * 0.5f;
-    b.tri(tipBaseX - nx, tipBaseY - ny, tipBaseX + nx, tipBaseY + ny,
-          tipBaseX + ca * 22.f * s, tipBaseY + sa * 22.f * s, edge);
-    // Guard & grip
-    const float gx = cx + ca * (18.f * s - bl * 0.5f), gy = cy + sa * (18.f * s - bl * 0.5f);
-    draw_rot_rect(b, gx, gy, 8.f * s, (thin ? 28.f : 44.f) * s, ang, guard);
-    draw_rot_rect(b, gx - ca * 18.f * s, gy - sa * 18.f * s, 28.f * s, 8.f * s, ang, grip);
-    draw_rot_rect(b, gx - ca * 34.f * s, gy - sa * 34.f * s, 10.f * s, 14.f * s, ang, guard);
+    const float nx = -sa, ny = ca;
+    const float bw = (thin ? 8.5f : 15.5f) * s;
+    const float bl = 128.f * s * scaleLen;
+    const float bcx = cx + ca * 20.f * s, bcy = cy + sa * 20.f * s;
+
+    // Soft drop shadow
+    draw_rot_rect(b, bcx + 3 * s, bcy + 4 * s, bl + 16 * s, bw + 3 * s, ang, shadow);
+    // Blade halves (beveled lighting)
+    draw_rot_rect(b, bcx - nx * bw * 0.25f, bcy - ny * bw * 0.25f, bl, bw * 0.5f, ang, bladeDark);
+    draw_rot_rect(b, bcx + nx * bw * 0.25f, bcy + ny * bw * 0.25f, bl, bw * 0.5f, ang, bladeMid);
+    draw_rot_rect(b, bcx + nx * bw * 0.42f, bcy + ny * bw * 0.42f, bl * 0.98f, bw * 0.14f, ang, bladeHi);
+    // Central fuller groove
+    draw_rot_rect(b, bcx - ca * bl * 0.06f, bcy - sa * bl * 0.06f, bl * 0.68f, bw * 0.18f, ang, fuller);
+    // Tapered spear point
+    const float tipBX = bcx + ca * bl * 0.5f, tipBY = bcy + sa * bl * 0.5f;
+    const float tipLen = (thin ? 28.f : 26.f) * s;
+    b.tri(tipBX - nx * bw * 0.5f, tipBY - ny * bw * 0.5f, tipBX, tipBY, tipBX + ca * tipLen, tipBY + sa * tipLen, bladeDark);
+    b.tri(tipBX, tipBY, tipBX + nx * bw * 0.5f, tipBY + ny * bw * 0.5f, tipBX + ca * tipLen, tipBY + sa * tipLen, bladeHi);
+    // Ornate crossguard
+    const float gx = bcx - ca * bl * 0.5f, gy = bcy - sa * bl * 0.5f;
+    const float gw = (thin ? 30.f : 50.f) * s;
+    draw_rot_rect(b, gx + 2 * s, gy + 3 * s, 9.f * s, gw + 4 * s, ang, shadow);
+    draw_rot_rect(b, gx, gy, 8.5f * s, gw, ang, guardDark);
+    draw_rot_rect(b, gx + ca * 1.5f * s, gy + sa * 1.5f * s, 4.5f * s, gw * 0.94f, ang, guardGold);
+    draw_disc(b, gx + nx * gw * 0.52f, gy + ny * gw * 0.52f, 4.5f * s, guardGold, 10);
+    draw_disc(b, gx - nx * gw * 0.52f, gy - ny * gw * 0.52f, 4.5f * s, guardGold, 10);
+    // Leather-wrapped grip
+    const float hx = gx - ca * 19.f * s, hy = gy - sa * 19.f * s;
+    draw_rot_rect(b, hx, hy, 31.f * s, 8.5f * s, ang, grip);
+    for (int i = -2; i <= 2; ++i)
+        draw_rot_rect(b, hx + ca * (i * 6.f * s), hy + sa * (i * 6.f * s), 2.5f * s, 9.2f * s, ang, gripWrap);
+    // Diamond/round pommel
+    const float px = gx - ca * 38.f * s, py = gy - sa * 38.f * s;
+    draw_disc(b, px + 2 * s, py + 2 * s, 8.f * s, shadow, 12);
+    draw_disc(b, px, py, 7.5f * s, guardDark, 12);
+    draw_disc(b, px, py, 5.2f * s, guardGold, 12);
 }
 
 void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string& catId) {
-    const float twoPi = 6.28318530718f;
-    const DWORD steel = 0xFFD0D8E0, wood = 0xFF6B4426;
+    const DWORD steelDark = 0xFF7D8896, steel = 0xFFD0DAE4, steelHi = 0xFFFFFFFF;
+    const DWORD woodDark = 0xFF472A14, wood = 0xFF7A4C2A, gold = 0xFFE3C479, goldDark = 0xFF8C6B2D;
     const bool isDual = catId.find("Dual") != std::string::npos;
     const bool hasShield = catId.find("Shield") != std::string::npos;
     const bool hasMagic = catId.find("Magic") != std::string::npos;
 
+    // Subtle radial halo behind the weapon silhouette (no box/square!)
+    draw_disc(b, cx, cy, 102.f * s, 0x22D9BE7F, 32);
+    draw_disc(b, cx, cy, 72.f * s, 0x181B2C46, 28);
+
     if (catId == "Unarmed" || catId == "AAClaw") {
-        // Gauntlet / Claw silhouette
-        b.rect(cx - 28 * s, cy - 18 * s, 56 * s, 46 * s, 0xFF6A7480);
-        b.frame(cx - 28 * s, cy - 18 * s, 56 * s, 46 * s, 2 * s, kGold);
+        // Armored gauntlet / claw with bevels
+        b.rect(cx - 32 * s + 3 * s, cy - 18 * s + 4 * s, 64 * s, 54 * s, 0x55000000);
+        b.rect(cx - 32 * s, cy - 18 * s, 64 * s, 54 * s, steelDark);
+        b.rect(cx - 28 * s, cy - 14 * s, 56 * s, 46 * s, 0xFF56606D);
+        b.frame(cx - 32 * s, cy - 18 * s, 64 * s, 54 * s, 2.5f * s, gold);
+        b.rect(cx - 26 * s, cy + 16 * s, 52 * s, 6 * s, goldDark);
         for (int i = 0; i < 4; ++i) {
-            float fx = cx - 22 * s + i * 13 * s;
-            b.rect(fx, cy - 34 * s, 9 * s, 18 * s, steel);
-            if (catId == "AAClaw")
-                b.tri(fx, cy - 34 * s, fx + 9 * s, cy - 34 * s, fx + 4.5f * s, cy - 66 * s, 0xFFFFFFFF);
+            float fx = cx - 26 * s + i * 14 * s;
+            b.rect(fx, cy - 38 * s, 10 * s, 22 * s, steel);
+            b.rect(fx + 2 * s, cy - 36 * s, 3 * s, 18 * s, steelHi);
+            if (catId == "AAClaw") {
+                b.tri(fx, cy - 38 * s, fx + 10 * s, cy - 38 * s, fx + 7 * s, cy - 78 * s, steel);
+                b.tri(fx + 4 * s, cy - 38 * s, fx + 10 * s, cy - 38 * s, fx + 7 * s, cy - 78 * s, steelHi);
+            }
         }
         return;
     }
     if (catId == "Bow") {
-        const float br = 68.f * s;
-        for (int k = -8; k < 8; ++k) {
-            float a0 = k * 0.14f, a1 = (k + 1) * 0.14f;
-            b.tri(cx - 18 * s + std::cos(a0) * br, cy + std::sin(a0) * br,
-                  cx - 18 * s + std::cos(a0) * (br - 7 * s), cy + std::sin(a0) * (br - 7 * s),
-                  cx - 18 * s + std::cos(a1) * br, cy + std::sin(a1) * br, wood);
-            b.tri(cx - 18 * s + std::cos(a0) * (br - 7 * s), cy + std::sin(a0) * (br - 7 * s),
-                  cx - 18 * s + std::cos(a1) * (br - 7 * s), cy + std::sin(a1) * (br - 7 * s),
-                  cx - 18 * s + std::cos(a1) * br, cy + std::sin(a1) * br, wood);
+        // Elegant recurve bow with shadowed limbs, wrapped riser, string and nocked feathered arrow
+        const float br = 82.f * s, bx = cx - 28 * s;
+        for (int k = -11; k < 11; ++k) {
+            float a0 = k * 0.115f, a1 = (k + 1) * 0.115f;
+            float t = (k < 0 ? -k : k) / 11.f;
+            float w = (8.5f - t * 3.5f) * s;
+            float x0 = bx + std::cos(a0) * br, y0 = cy + std::sin(a0) * br;
+            float x1 = bx + std::cos(a1) * br, y1 = cy + std::sin(a1) * br;
+            float ix0 = bx + std::cos(a0) * (br - w), iy0 = cy + std::sin(a0) * (br - w);
+            float ix1 = bx + std::cos(a1) * (br - w), iy1 = cy + std::sin(a1) * (br - w);
+            b.tri(x0 + 3 * s, y0 + 3 * s, ix0 + 3 * s, iy0 + 3 * s, x1 + 3 * s, y1 + 3 * s, 0x44000000);
+            b.tri(x0, y0, ix0, iy0, x1, y1, (k < 0) ? wood : woodDark);
+            b.tri(ix0, iy0, ix1, iy1, x1, y1, wood);
         }
-        b.rect(cx - 18 * s + std::cos(1.12f) * (br - 4 * s), cy - std::sin(1.12f) * (br - 4 * s), 2 * s, 2.f * std::sin(1.12f) * (br - 4 * s), 0xFFCCCCCC);
-        draw_rot_rect(b, cx + 6 * s, cy, 96 * s, 4 * s, 0.f, steel);
-        b.tri(cx + 54 * s, cy - 7 * s, cx + 54 * s, cy + 7 * s, cx + 68 * s, cy, 0xFFFFFFFF);
+        // Riser gold grip
+        b.rect(bx + br - 10 * s, cy - 18 * s, 12 * s, 36 * s, goldDark);
+        b.rect(bx + br - 8 * s, cy - 14 * s, 8 * s, 28 * s, gold);
+        // Bowstring
+        const float sx = bx + std::cos(1.26f) * (br - 3 * s);
+        const float syTop = cy - std::sin(1.26f) * (br - 3 * s), syBot = cy + std::sin(1.26f) * (br - 3 * s);
+        b.tri(sx, syTop, sx + 2.5f * s, syTop, sx, syBot, 0xFFE5DFD0);
+        b.tri(sx + 2.5f * s, syTop, sx + 2.5f * s, syBot, sx, syBot, 0xFFE5DFD0);
+        // Arrow shaft, broadhead tip and fletching
+        draw_rot_rect(b, cx + 8 * s, cy + 2 * s, 126 * s, 5 * s, 0.f, 0x55000000);
+        draw_rot_rect(b, cx + 8 * s, cy, 126 * s, 4.5f * s, 0.f, wood);
+        b.tri(cx + 68 * s, cy - 9 * s, cx + 68 * s, cy + 9 * s, cx + 88 * s, cy, steelHi);
+        b.tri(cx + 68 * s, cy, cx + 68 * s, cy + 9 * s, cx + 88 * s, cy, steelDark);
+        // Fletching feathers
+        b.tri(cx - 56 * s, cy, cx - 42 * s, cy - 9 * s, cx - 32 * s, cy, 0xFFE58A8A);
+        b.tri(cx - 56 * s, cy, cx - 42 * s, cy + 9 * s, cx - 32 * s, cy, 0xFFC05656);
         return;
     }
     if (catId == "Crossbow") {
-        draw_rot_rect(b, cx, cy, 110 * s, 10 * s, -0.35f, wood);
-        draw_rot_rect(b, cx + 22 * s, cy - 12 * s, 10 * s, 88 * s, -0.35f, steel);
+        draw_rot_rect(b, cx + 3 * s, cy + 4 * s, 128 * s, 12 * s, -0.35f, 0x55000000);
+        draw_rot_rect(b, cx, cy, 126 * s, 12 * s, -0.35f, woodDark);
+        draw_rot_rect(b, cx, cy - 1 * s, 122 * s, 6 * s, -0.35f, wood);
+        draw_rot_rect(b, cx + 26 * s, cy - 14 * s, 11 * s, 102 * s, -0.35f, steelDark);
+        draw_rot_rect(b, cx + 28 * s, cy - 15 * s, 5 * s, 96 * s, -0.35f, steelHi);
+        draw_disc(b, cx + 27 * s, cy - 14 * s, 7 * s, gold, 12);
         return;
     }
     if (catId == "Staff" || catId == "AAQtrStaff") {
-        draw_rot_rect(b, cx, cy, 155 * s, 9 * s, -0.78f, wood);
+        draw_rot_rect(b, cx + 3 * s, cy + 4 * s, 174 * s, 10 * s, -0.78f, 0x55000000);
+        draw_rot_rect(b, cx, cy, 174 * s, 10 * s, -0.78f, woodDark);
+        draw_rot_rect(b, cx, cy, 170 * s, 5 * s, -0.78f, wood);
+        draw_rot_rect(b, cx + 34 * s, cy - 34 * s, 10 * s, 16 * s, -0.78f, gold);
+        draw_rot_rect(b, cx - 34 * s, cy + 34 * s, 10 * s, 16 * s, -0.78f, goldDark);
         if (catId == "Staff") {
-            const float ox = cx + 56 * s, oy = cy - 56 * s;
-            for (int k = 0; k < 16; ++k) {
-                float a0 = twoPi * k / 16, a1 = twoPi * (k + 1) / 16;
-                b.tri(ox, oy, ox + std::cos(a0) * 16 * s, oy + std::sin(a0) * 16 * s,
-                      ox + std::cos(a1) * 16 * s, oy + std::sin(a1) * 16 * s, kBlue);
-            }
+            const float ox = cx + 64 * s, oy = cy - 64 * s;
+            draw_disc(b, ox, oy, 28 * s, 0x4468B4FF, 20);
+            draw_disc(b, ox, oy, 18 * s, 0xFF5CA8F8, 18);
+            draw_disc(b, ox - 3 * s, oy - 3 * s, 8 * s, 0xFFEAF6FF, 12);
         }
         return;
     }
     if (catId.find("Axe") != std::string::npos || catId == "AAHalberd") {
         const bool twoH = (catId == "TwoHandAxe" || catId == "AAHalberd");
-        draw_rot_rect(b, cx, cy, (twoH ? 150.f : 115.f) * s, 8 * s, -0.78f, wood);
-        const float hx = cx + 32 * s, hy = cy - 32 * s;
-        b.tri(hx, hy, hx + 30 * s, hy - 14 * s, hx + 22 * s, hy + 24 * s, steel);
+        draw_rot_rect(b, cx + 3 * s, cy + 4 * s, (twoH ? 168.f : 128.f) * s, 9 * s, -0.78f, 0x55000000);
+        draw_rot_rect(b, cx, cy, (twoH ? 168.f : 128.f) * s, 9 * s, -0.78f, woodDark);
+        draw_rot_rect(b, cx, cy, (twoH ? 164.f : 124.f) * s, 4.5f * s, -0.78f, wood);
+        const float hx = cx + (twoH ? 42.f : 32.f) * s, hy = cy - (twoH ? 42.f : 32.f) * s;
+        // Bearded curved axe head
+        b.tri(hx, hy, hx + 38 * s, hy - 18 * s, hx + 28 * s, hy + 28 * s, steelDark);
+        b.tri(hx + 22 * s, hy - 12 * s, hx + 40 * s, hy - 20 * s, hx + 30 * s, hy + 30 * s, steelHi);
+        draw_disc(b, hx, hy, 7 * s, gold, 10);
         if (isDual) {
-            draw_rot_rect(b, cx - 18 * s, cy + 12 * s, 95 * s, 7 * s, -2.35f, wood);
-            b.tri(cx - 42 * s, cy - 12 * s, cx - 64 * s, cy + 4 * s, cx - 44 * s, cy + 20 * s, steel);
+            draw_rot_rect(b, cx - 18 * s, cy + 12 * s, 106 * s, 8 * s, -2.35f, wood);
+            b.tri(cx - 46 * s, cy - 16 * s, cx - 74 * s, cy + 6 * s, cx - 50 * s, cy + 28 * s, steel);
         }
     } else if (catId.find("Mace") != std::string::npos || catId == "TwoHandWarhammer") {
         const bool twoH = (catId == "TwoHandWarhammer");
-        draw_rot_rect(b, cx, cy, (twoH ? 150.f : 110.f) * s, 8 * s, -0.78f, wood);
-        draw_rot_rect(b, cx + 34 * s, cy - 34 * s, twoH ? 48 * s : 30 * s, twoH ? 24 * s : 20 * s, -0.78f + 1.57f, steel);
+        draw_rot_rect(b, cx + 3 * s, cy + 4 * s, (twoH ? 168.f : 122.f) * s, 9 * s, -0.78f, 0x55000000);
+        draw_rot_rect(b, cx, cy, (twoH ? 168.f : 122.f) * s, 9 * s, -0.78f, woodDark);
+        draw_rot_rect(b, cx, cy, (twoH ? 164.f : 118.f) * s, 4.5f * s, -0.78f, wood);
+        const float hx = cx + (twoH ? 40.f : 34.f) * s, hy = cy - (twoH ? 40.f : 34.f) * s;
+        draw_rot_rect(b, hx, hy, twoH ? 56 * s : 36 * s, twoH ? 28 * s : 24 * s, -0.78f + 1.57f, steelDark);
+        draw_rot_rect(b, hx + 1 * s, hy - 1 * s, twoH ? 46 * s : 28 * s, twoH ? 16 * s : 14 * s, -0.78f + 1.57f, steel);
+        draw_disc(b, hx, hy, 6.5f * s, gold, 10);
         if (isDual) {
-            draw_rot_rect(b, cx - 18 * s, cy + 12 * s, 95 * s, 7 * s, -2.35f, wood);
-            draw_rot_rect(b, cx - 46 * s, cy - 16 * s, 26 * s, 18 * s, -2.35f + 1.57f, steel);
+            draw_rot_rect(b, cx - 18 * s, cy + 12 * s, 104 * s, 7.5f * s, -2.35f, wood);
+            draw_rot_rect(b, cx - 50 * s, cy - 20 * s, 30 * s, 20 * s, -2.35f + 1.57f, steel);
         }
     } else if (catId == "AAPike") {
-        draw_rot_rect(b, cx - 6 * s, cy + 6 * s, 150 * s, 7 * s, -0.78f, wood);
-        b.tri(cx + 40 * s, cy - 48 * s, cx + 48 * s, cy - 40 * s, cx + 68 * s, cy - 68 * s, 0xFFFFFFFF);
+        draw_rot_rect(b, cx - 6 * s, cy + 6 * s, 174 * s, 8 * s, -0.78f, woodDark);
+        draw_rot_rect(b, cx - 6 * s, cy + 6 * s, 170 * s, 4 * s, -0.78f, wood);
+        b.tri(cx + 42 * s, cy - 52 * s, cx + 52 * s, cy - 42 * s, cx + 82 * s, cy - 82 * s, steelHi);
+        b.tri(cx + 46 * s, cy - 46 * s, cx + 52 * s, cy - 42 * s, cx + 82 * s, cy - 82 * s, steelDark);
+        draw_disc(b, cx + 47 * s, cy - 47 * s, 5.5f * s, gold, 10);
     } else if (catId.find("Dagger") != std::string::npos) {
-        draw_sword_shape(b, cx, cy, s, 0.58f, -0.78f, true);
-        if (isDual) draw_sword_shape(b, cx - 14 * s, cy + 8 * s, s, 0.55f, -2.35f, true);
+        draw_sword_shape(b, cx, cy, s, 0.62f, -0.78f, true);
+        if (isDual) draw_sword_shape(b, cx - 18 * s, cy + 10 * s, s, 0.58f, -2.35f, true);
     } else {
         const bool twoH = (catId == "TwoHandSword");
         const bool thin = (catId.find("Rapier") != std::string::npos);
-        draw_sword_shape(b, cx, cy, s, twoH ? 1.15f : 0.9f, -0.78f, thin);
-        if (isDual) draw_sword_shape(b, cx - 16 * s, cy + 8 * s, s, 0.85f, -2.35f, thin);
+        draw_sword_shape(b, cx, cy, s, twoH ? 1.22f : 0.96f, -0.78f, thin);
+        if (isDual) draw_sword_shape(b, cx - 18 * s, cy + 10 * s, s, 0.90f, -2.35f, thin);
     }
 
     if (hasShield) {
-        const float sx = cx - 42 * s, sy = cy + 20 * s;
-        b.rect(sx - 22 * s, sy - 26 * s, 44 * s, 52 * s, 0xFF284266);
-        b.frame(sx - 22 * s, sy - 26 * s, 44 * s, 52 * s, 3 * s, kGold);
+        const float sx = cx - 44 * s, sy = cy + 20 * s;
+        b.rect(sx - 24 * s + 3 * s, sy - 28 * s + 4 * s, 48 * s, 44 * s, 0x55000000);
+        b.rect(sx - 24 * s, sy - 28 * s, 48 * s, 40 * s, 0xFF1E3659);
+        b.tri(sx - 24 * s, sy + 12 * s, sx + 24 * s, sy + 12 * s, sx, sy + 36 * s, 0xFF152742);
+        b.frame(sx - 24 * s, sy - 28 * s, 48 * s, 40 * s, 3 * s, gold);
+        draw_disc(b, sx, sy - 4 * s, 9 * s, goldDark, 12);
+        draw_disc(b, sx, sy - 4 * s, 6 * s, gold, 12);
     } else if (hasMagic) {
-        const float mx = cx - 44 * s, my = cy + 18 * s;
-        for (int k = 0; k < 16; ++k) {
-            float a0 = twoPi * k / 16, a1 = twoPi * (k + 1) / 16;
-            b.tri(mx, my, mx + std::cos(a0) * 18 * s, my + std::sin(a0) * 18 * s,
-                  mx + std::cos(a1) * 18 * s, my + std::sin(a1) * 18 * s, kBlue);
-        }
+        const float mx = cx - 46 * s, my = cy + 18 * s;
+        draw_disc(b, mx, my, 28 * s, 0x4468B4FF, 20);
+        draw_disc(b, mx, my, 17 * s, 0xFF60AEFF, 18);
+        draw_disc(b, mx - 3 * s, my - 3 * s, 7 * s, 0xFFFFFFFF, 12);
     }
 }
 
-void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
+void compose_quick(Batch& b, Batch& bList, int width, int height, const QuickModel& qm) {
     const float s = ui_scale(height);
     if (qm.kind == QuickOverlayKind::Showcase) {
         const float ts = std::max(0.6f, std::min(1.8f, (float)qm.textScale / 100.f));
@@ -479,18 +577,20 @@ void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
             return b.text(x, y, px, col, str, maxW);
         };
 
-        const float titlePx = 30.f * s * ts;
-        const float twTitle = b.measure("AnimStance", titlePx);
-        shadow_text(leftCX - twTitle * 0.5f, titleY, titlePx, 0xFFF2EDE0, "AnimStance");
+        const std::string wTitle = qm.weaponName.empty() ? qm.catLabel : qm.weaponName;
+        const float titlePx = 38.f * s * ts;
+        const float twTitle = std::min(500.f * s * ts, b.measure(wTitle, titlePx));
+        shadow_text(leftCX - twTitle * 0.5f, titleY - 6.f * s * ts, titlePx, 0xFFF7E9C6, wTitle, 500.f * s * ts);
 
-        const std::string eqLine = "Equipped: " + (qm.weaponName.empty() ? qm.catLabel : qm.weaponName);
-        const float eqPx = 15.f * s * ts;
-        const float eqW = std::min(440.f * s * ts, b.measure(eqLine, eqPx));
-        shadow_text(leftCX - eqW * 0.5f, titleY + 38.f * s * ts, eqPx, kText, eqLine, 440.f * s * ts);
+        // Ornamental gold underline with center diamond
+        const float lineW = std::max(140.f * s * ts, std::min(360.f * s * ts, twTitle + 28.f * s * ts));
+        const float lineY = titleY + 39.f * s * ts;
+        b.rect(leftCX - lineW * 0.5f, lineY, lineW, 1.8f * s, with_alpha(kGold, 0xC8));
+        draw_disc(b, leftCX, lineY + 0.9f * s, 4.2f * s, kGold, 4);
 
-        const float catPx = 13.5f * s * ts;
+        const float catPx = 15.f * s * ts;
         const float clW = std::min(420.f * s * ts, b.measure(qm.catLabel, catPx));
-        shadow_text(leftCX - clW * 0.5f, titleY + 59.f * s * ts, catPx, kDim, qm.catLabel, 420.f * s * ts);
+        shadow_text(leftCX - clW * 0.5f, lineY + 9.f * s * ts, catPx, kDim, qm.catLabel, 420.f * s * ts);
 
         if (!qm.previewTex) {
             const float weapCY = titleY + 86.f * s * ts + 145.f * s * ws;
@@ -527,11 +627,11 @@ void compose_quick(Batch& b, int width, int height, const QuickModel& qm) {
 
             DWORD col = sel ? kGold : (act ? kGreen : with_alpha(kText, dist <= 2 ? 0xE6 : (dist <= 4 ? 0xB8 : 0x88)));
             const std::string& nm = qm.styles[idx].name;
-            const float drawnW = shadow_text(listX, ry, itemPx, col, nm, maxRowW);
-            if (act && !sel) {
-                shadow_text(listX + drawnW + 10.f * s * ts, ry + 3.f * s * ts, 12.f * s * ts, kGreen, "(Active)");
-            } else if (act && sel) {
-                shadow_text(listX + drawnW + 10.f * s * ts, ry + 3.f * s * ts, 12.f * s * ts, kGreen, "(Active)");
+            bList.text(listX + 1.5f * s, ry + 1.5f * s, itemPx, 0xE0000000, nm, maxRowW);
+            const float drawnW = bList.text(listX, ry, itemPx, col, nm, maxRowW);
+            if (act) {
+                bList.text(listX + drawnW + 11.f * s * ts, ry + 4.f * s * ts, 12.f * s * ts, 0xE0000000, "(Active)");
+                bList.text(listX + drawnW + 10.f * s * ts, ry + 3.f * s * ts, 12.f * s * ts, kGreen, "(Active)");
             }
         }
 
@@ -737,18 +837,28 @@ bool draw_quick(IDirect3DDevice9* dev, int width, int height, const QuickModel& 
         g_fontTried = true;
         if (!build_font(dev)) { std::snprintf(g_err, sizeof g_err, "font atlas could not be built"); return false; }
     }
-    Batch b; b.v.reserve(2048);
-    compose_quick(b, width, height, qm);
-    if (b.v.empty()) return true;
+    Batch b; b.v.reserve(2048); b.fontAdv = g_adv;
+    Batch bList; bList.v.reserve(1024); bList.fontAdv = g_listAdv;
+    compose_quick(b, bList, width, height, qm);
+    if (b.v.empty() && bList.v.empty()) return true;
     IDirect3DStateBlock9* sb = nullptr;
     HRESULT hr = dev->CreateStateBlock(D3DSBT_ALL, &sb);
     if (FAILED(hr) || !sb) { set_err("CreateStateBlock", hr); return false; }
     sb->Capture();
     const bool began = SUCCEEDED(dev->BeginScene());
     set_states(dev, width, height);
-    hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(b.v.size() / 3), b.v.data(), sizeof(V));
-    bool ok = SUCCEEDED(hr);
-    if (!ok) set_err("DrawPrimitiveUP", hr);
+    bool ok = true;
+    if (!b.v.empty()) {
+        hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(b.v.size() / 3), b.v.data(), sizeof(V));
+        ok = SUCCEEDED(hr);
+        if (!ok) set_err("DrawPrimitiveUP", hr);
+    }
+    if (ok && !bList.v.empty()) {
+        dev->SetTexture(0, g_listTex ? g_listTex : g_tex);
+        hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(bList.v.size() / 3), bList.v.data(), sizeof(V));
+        ok = SUCCEEDED(hr);
+        if (!ok) set_err("DrawPrimitiveUP(list)", hr);
+    }
     if (ok && qm.kind == QuickOverlayKind::Showcase && qm.previewTex) {
         const float s = ui_scale(height);
         const float ts = std::max(0.6f, std::min(1.8f, (float)qm.textScale / 100.f));
@@ -810,6 +920,8 @@ bool draw(IDirect3DDevice9* dev, int width, int height, const Model& m, const as
 const char* last_error() { return g_err; }
 
 void release() {
+    if (g_listTex && g_listTex != g_tex) { g_listTex->Release(); }
+    g_listTex = nullptr;
     if (g_tex) { g_tex->Release(); g_tex = nullptr; }
     g_texDev = nullptr;
 }
