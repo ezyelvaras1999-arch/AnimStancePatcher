@@ -140,9 +140,18 @@ public partial class MainWindow : Window
     private string _lang = "en";
     private bool _loadingHotkey;
     private bool _isListExpanded;
+    private bool _foldersCollapsed;
     private bool _isEditingCell;
     private bool _isManualMode;
+    private bool _manualSortByClass;
+    private int _quickHotkeyCode = 62;
+    private int _quickHotkeyModCode = 0;
+    private int _quickHotkeyHold = 0;
+    private bool _capturingQuickMain;
+    private bool _capturingQuickMod;
     private Point _dragStartPt;
+    private System.Windows.Controls.Primitives.Popup? _dragBadgePopup;
+    private TextBlock? _dragBadgeText;
     private readonly ObservableCollection<WeaponClassDropItem> _manualClasses = new();
 
     public MainWindow()
@@ -598,7 +607,13 @@ public partial class MainWindow : Window
             ManualPanel.Visibility = Visibility.Visible;
             ManualModeBtn.Content = _lang == "pt-BR" ? "Modo Automático" : (_lang == "es" ? "Modo Automático" : "Auto Mode");
             ManualModeBtn.Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x3A, 0x8A));
+            foreach (var c in _allCandidates)
+            {
+                if (c.Selected || c.AlreadyPatched || c.AppliedJustNow)
+                    c.ManualBadge = $"→ {c.CombinationLabel}";
+            }
             RefreshManualClassCounts();
+            ManualClassesList_SelectionChanged(ManualClassesList, null!);
         }
         else
         {
@@ -623,6 +638,52 @@ public partial class MainWindow : Window
         _dragStartPt = e.GetPosition(null);
     }
 
+    private void ShowDragBadge(int count)
+    {
+        if (_dragBadgePopup == null)
+        {
+            _dragBadgeText = new TextBlock
+            {
+                Foreground = WhiteBrush,
+                FontWeight = FontWeights.Bold,
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var circle = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(14),
+                Background = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A)),
+                BorderBrush = WhiteBrush,
+                BorderThickness = new Thickness(1.5),
+                Child = _dragBadgeText
+            };
+            _dragBadgePopup = new System.Windows.Controls.Primitives.Popup
+            {
+                AllowsTransparency = true,
+                IsHitTestVisible = false,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Absolute,
+                Child = circle
+            };
+        }
+        if (_dragBadgeText != null) _dragBadgeText.Text = count.ToString();
+        _dragBadgePopup.IsOpen = true;
+    }
+
+    private void MoveDragBadge(Point screenPos)
+    {
+        if (_dragBadgePopup == null) return;
+        _dragBadgePopup.HorizontalOffset = screenPos.X + 14;
+        _dragBadgePopup.VerticalOffset = screenPos.Y - 14;
+    }
+
+    private void HideDragBadge()
+    {
+        if (_dragBadgePopup != null) _dragBadgePopup.IsOpen = false;
+    }
+
     private void ManualPacksList_MouseMove(object sender, MouseEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed) return;
@@ -632,15 +693,32 @@ public partial class MainWindow : Window
             Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance)
             return;
 
-        if (ManualPacksList.SelectedItem is PatchCandidateItem item)
+        var selected = ManualPacksList.SelectedItems.Cast<PatchCandidateItem>().ToList();
+        if (selected.Count == 0) return;
+
+        ShowDragBadge(selected.Count);
+        GiveFeedbackEventHandler fb = (_, args) =>
         {
-            DragDrop.DoDragDrop(ManualPacksList, new DataObject(typeof(PatchCandidateItem), item), DragDropEffects.Move);
+            var pt = System.Windows.Input.Mouse.GetPosition(this);
+            MoveDragBadge(PointToScreen(pt));
+            args.Handled = false;
+        };
+        ManualPacksList.GiveFeedback += fb;
+        try
+        {
+            DragDrop.DoDragDrop(ManualPacksList, new DataObject("AnimStancePackList", selected), DragDropEffects.Move);
+        }
+        finally
+        {
+            ManualPacksList.GiveFeedback -= fb;
+            HideDragBadge();
         }
     }
 
     private void ManualClass_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(typeof(PatchCandidateItem)) ? DragDropEffects.Move : DragDropEffects.None;
+        bool ok = e.Data.GetDataPresent("AnimStancePackList") || e.Data.GetDataPresent(typeof(PatchCandidateItem));
+        e.Effects = ok ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
@@ -657,9 +735,22 @@ public partial class MainWindow : Window
 
     private void ManualClass_Drop(object sender, DragEventArgs e)
     {
+        HideDragBadge();
         if (sender is not FrameworkElement fe || fe.Tag is not string targetCat) return;
-        if (!e.Data.GetDataPresent(typeof(PatchCandidateItem))) return;
-        if (e.Data.GetData(typeof(PatchCandidateItem)) is not PatchCandidateItem item) return;
+        List<PatchCandidateItem> dropped;
+        if (e.Data.GetDataPresent("AnimStancePackList") && e.Data.GetData("AnimStancePackList") is List<PatchCandidateItem> list)
+            dropped = list;
+        else if (e.Data.GetDataPresent(typeof(PatchCandidateItem)) && e.Data.GetData(typeof(PatchCandidateItem)) is PatchCandidateItem single)
+            dropped = new List<PatchCandidateItem> { single };
+        else
+            return;
+
+        foreach (var item in dropped)
+            AssignPackToClass(item, targetCat);
+    }
+
+    private void AssignPackToClass(PatchCandidateItem item, string targetCat)
+    {
 
         string targetLabel = WeaponTables.CategoryLabels.TryGetValue(targetCat, out var tl) ? tl : targetCat;
 
@@ -895,6 +986,157 @@ public partial class MainWindow : Window
         win.ShowDialog();
     }
 
+    private void ToggleFoldersBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _foldersCollapsed = !_foldersCollapsed;
+        FoldersPanel.Visibility = _foldersCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        ToggleFoldersBtn.Content = _foldersCollapsed
+            ? (_lang == "pt-BR" ? "Mostrar Pastas" : "Show Folders")
+            : (_lang == "pt-BR" ? "Ocultar Pastas" : "Hide Folders");
+    }
+
+    private void ManualSortBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _manualSortByClass = !_manualSortByClass;
+        ManualSortBtn.Content = _manualSortByClass
+            ? (_lang == "pt-BR" ? "Ordem: Classe" : "Sort: Class")
+            : (_lang == "pt-BR" ? "Ordem: Nome" : "Sort: Name");
+        var sorted = _manualSortByClass
+            ? _allCandidates.OrderBy(c => WeaponTables.CategoryIndex(c.CategoryId)).ThenBy(c => c.MenuName, StringComparer.OrdinalIgnoreCase).ToList()
+            : _allCandidates.OrderBy(c => c.MenuName, StringComparer.OrdinalIgnoreCase).ToList();
+        _allCandidates.Clear();
+        foreach (var c in sorted) _allCandidates.Add(c);
+    }
+
+    private void MergePacksBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = _isManualMode
+            ? ManualPacksList.SelectedItems.Cast<PatchCandidateItem>().ToList()
+            : CandidatesGrid.SelectedItems.Cast<PatchCandidateItem>().ToList();
+        if (selected.Count < 2)
+            selected = _allCandidates.Where(c => c.Selected).ToList();
+
+        if (selected.Count < 2)
+        {
+            MessageBox.Show(this,
+                _lang == "pt-BR"
+                    ? "Selecione pelo menos 2 packs para unir no mesmo slot."
+                    : "Select at least 2 packs to merge into a single slot.",
+                "AnimStance Patcher", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var primary = selected[0];
+        var mergedPaths = selected
+            .SelectMany(i => i.AllTargetFilePaths.Count > 0 ? i.AllTargetFilePaths : new[] { i.TargetFilePath })
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var mergedItem = new PatchCandidateItem
+        {
+            Selected = true,
+            ModName = primary.ModName,
+            ModRoot = primary.ModRoot,
+            BaseDir = primary.BaseDir,
+            Kind = primary.Kind,
+            TargetFilePath = primary.TargetFilePath,
+            AllTargetFilePaths = mergedPaths,
+            RelativeTarget = $"{primary.RelativeTarget} (+{selected.Count - 1} merged)",
+            CategoryId = primary.CategoryId,
+            CombinationLabel = primary.CombinationLabel,
+            IsSpecificWeapon = selected.Any(i => i.IsSpecificWeapon),
+            AlreadyPatched = selected.All(i => i.AlreadyPatched),
+            ExistingEffectId = primary.ExistingEffectId,
+            NeedsAttention = selected.Any(i => i.NeedsAttention),
+            AttentionReason = string.Join("; ", selected.Select(i => i.AttentionReason).Where(s => !string.IsNullOrEmpty(s)).Distinct()),
+            StatusKey = "ready",
+            StatusLabel = _lang == "pt-BR" ? $"Unido ({selected.Count} packs)" : $"Merged ({selected.Count} packs)",
+            ManualBadge = $"[{selected.Count}→] {primary.CombinationLabel}",
+            MenuName = primary.MenuName
+        };
+
+        int insertAt = _allCandidates.IndexOf(primary);
+        foreach (var s in selected) _allCandidates.Remove(s);
+        if (insertAt >= 0 && insertAt <= _allCandidates.Count) _allCandidates.Insert(insertAt, mergedItem);
+        else _allCandidates.Add(mergedItem);
+
+        RefreshManualClassCounts();
+        SetStatus(_lang == "pt-BR"
+            ? $"{selected.Count} packs unidos em '{mergedItem.MenuName}' ({mergedPaths.Count} ficheiros)."
+            : $"Merged {selected.Count} packs into '{mergedItem.MenuName}' ({mergedPaths.Count} files).", false);
+    }
+
+    private static string FormatInputCode(int code)
+    {
+        if (code <= 0) return "None";
+        if (code >= 0x1000) return $"Pad 0x{code - 0x1000:X}";
+        if (code >= 256) return $"Mouse {code - 256}";
+        return $"DIK {code}";
+    }
+
+    private void UpdateQuickKeyButtons()
+    {
+        if (QuickKeyCaptureBtn != null)
+            QuickKeyCaptureBtn.Content = _capturingQuickMain ? "Press..." : FormatInputCode(_quickHotkeyCode);
+        if (QuickModCaptureBtn != null)
+            QuickModCaptureBtn.Content = _capturingQuickMod ? "Press..." : ($"Mod: {FormatInputCode(_quickHotkeyModCode)}");
+        if (QuickHoldToggleBtn != null)
+            QuickHoldToggleBtn.Content = _quickHotkeyHold != 0 ? "Hold 2s" : "Tap";
+    }
+
+    private void QuickKeyCaptureBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _capturingQuickMod = false;
+        _capturingQuickMain = !_capturingQuickMain;
+        UpdateQuickKeyButtons();
+        SetStatus(_capturingQuickMain ? (_lang == "pt-BR" ? "Pressione qualquer tecla ou botão do rato (Esc cancela)..." : "Press any key or mouse button (Esc cancels)...") : T("Ready"), false);
+    }
+
+    private void QuickModCaptureBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _capturingQuickMain = false;
+        _capturingQuickMod = !_capturingQuickMod;
+        UpdateQuickKeyButtons();
+        SetStatus(_capturingQuickMod ? (_lang == "pt-BR" ? "Pressione tecla/botão modificador (Esc limpa)..." : "Press modifier key/button (Esc clears)...") : T("Ready"), false);
+    }
+
+    private void QuickHoldToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _quickHotkeyHold = _quickHotkeyHold != 0 ? 0 : 1;
+        WriteIniIntSetting("QuickHotkeyHold", _quickHotkeyHold);
+        UpdateQuickKeyButtons();
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (_capturingQuickMain || _capturingQuickMod)
+        {
+            e.Handled = true;
+            if (e.Key == Key.Escape)
+            {
+                if (_capturingQuickMod) { _quickHotkeyModCode = 0; WriteIniIntSetting("QuickHotkeyMod", 0); }
+                _capturingQuickMain = false;
+                _capturingQuickMod = false;
+                UpdateQuickKeyButtons();
+                return;
+            }
+            int vk = KeyInterop.VirtualKeyFromKey(e.Key == Key.System ? e.SystemKey : e.Key);
+            int dik = (int)MapVirtualKeyNative((uint)vk, 0);
+            if (dik > 0)
+            {
+                if (_capturingQuickMod) { _quickHotkeyModCode = dik; WriteIniIntSetting("QuickHotkeyMod", dik); _capturingQuickMod = false; }
+                else { _quickHotkeyCode = dik; WriteIniIntSetting("QuickHotkey", dik); _capturingQuickMain = false; }
+                UpdateQuickKeyButtons();
+            }
+            return;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
+    private static extern uint MapVirtualKeyNative(uint uCode, uint uMapType);
+
     private void ExpandListBtn_Click(object sender, RoutedEventArgs e)
     {
         _isListExpanded = !_isListExpanded;
@@ -950,6 +1192,8 @@ public partial class MainWindow : Window
         {
             int hk = 0;
             int qhk = 62;
+            int qmod = 0;
+            int qhold = 0;
             string? ini = FindAnimStanceIniForRead();
             if (ini != null)
             {
@@ -962,10 +1206,19 @@ public partial class MainWindow : Window
                     else if (line.StartsWith("QuickHotkey=", StringComparison.OrdinalIgnoreCase) &&
                              int.TryParse(line["QuickHotkey=".Length..].Trim(), out int qval))
                         qhk = qval;
+                    else if (line.StartsWith("QuickHotkeyMod=", StringComparison.OrdinalIgnoreCase) &&
+                             int.TryParse(line["QuickHotkeyMod=".Length..].Trim(), out int mval))
+                        qmod = mval;
+                    else if (line.StartsWith("QuickHotkeyHold=", StringComparison.OrdinalIgnoreCase) &&
+                             int.TryParse(line["QuickHotkeyHold=".Length..].Trim(), out int hval))
+                        qhold = hval;
                 }
             }
             SelectComboTag(HotkeyCombo, hk, 0);
-            SelectComboTag(QuickHotkeyCombo, qhk, 1);
+            _quickHotkeyCode = qhk;
+            _quickHotkeyModCode = qmod;
+            _quickHotkeyHold = qhold;
+            UpdateQuickKeyButtons();
         }
         finally { _loadingHotkey = false; }
     }
@@ -983,13 +1236,7 @@ public partial class MainWindow : Window
         combo.SelectedIndex = fallbackIndex;
     }
 
-    private void QuickHotkeyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loadingHotkey || QuickHotkeyLabel == null) return;
-        if (QuickHotkeyCombo.SelectedItem is not ComboBoxItem cbi || cbi.Tag is not string tag || !int.TryParse(tag, out int dik))
-            return;
-        WriteIniIntSetting("QuickHotkey", dik);
-    }
+
 
     private void WriteIniIntSetting(string key, int val)
     {
@@ -1195,6 +1442,7 @@ public partial class MainWindow : Window
             if (darCustom != null)
             {
                 var classifiedDarSubs = new List<(string FilePath, string SubFolderName, CombatClassification Cls, uint ExistingEff, string Raw)>();
+                var specialAbilitySubs = new List<(string FilePath, string SubFolderName, uint ExistingEff, string Raw)>();
                 foreach (string condFile in Directory.GetFiles(darCustom, "_conditions.txt", SearchOption.AllDirectories)
                              .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
@@ -1205,6 +1453,11 @@ public partial class MainWindow : Window
 
                     var (raw, _) = ReadFileWithBom(condFile);
                     string subFolderName = Path.GetFileName(folder);
+                    if (ModAnalyzer.IsDarSpecialAbility(raw))
+                    {
+                        specialAbilitySubs.Add((condFile, subFolderName, TextPatcher.DarFindSelector(raw, _registry.PluginName), raw));
+                        continue;
+                    }
                     var cls = ModAnalyzer.ClassifyDar(raw, $"{cleanBaseName} {subFolderName}", hkxFiles);
 
                     if (!cls.IsCombatWeapon)
@@ -1217,6 +1470,12 @@ public partial class MainWindow : Window
 
                     uint existingEff = TextPatcher.DarFindSelector(raw, _registry.PluginName);
                     classifiedDarSubs.Add((condFile, subFolderName, cls, existingEff, raw));
+                }
+                if (specialAbilitySubs.Count > 0 && classifiedDarSubs.Count > 0)
+                {
+                    var hostCls = classifiedDarSubs[0].Cls;
+                    foreach (var sa in specialAbilitySubs)
+                        classifiedDarSubs.Add((sa.FilePath, sa.SubFolderName, hostCls, sa.ExistingEff, sa.Raw));
                 }
 
                 foreach (var group in classifiedDarSubs.GroupBy(x => (x.Cls.CategoryId, x.Cls.CombinationLabel, x.Cls.IsSpecificWeapon)))
@@ -1559,7 +1818,9 @@ public partial class MainWindow : Window
 
     private void RemoveSelectedItems_Click(object sender, RoutedEventArgs e)
     {
-        var toRemove = CandidatesGrid.SelectedItems.Cast<PatchCandidateItem>().ToList();
+        var toRemove = _isManualMode
+            ? ManualPacksList.SelectedItems.Cast<PatchCandidateItem>().ToList()
+            : CandidatesGrid.SelectedItems.Cast<PatchCandidateItem>().ToList();
         if (toRemove.Count == 0)
             toRemove = _allCandidates.Where(c => c.Selected).ToList();
 

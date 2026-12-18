@@ -391,7 +391,7 @@ public static class ModAnalyzer
                 leftTypes.Add(v);
         }
 
-        bool hasLeftShield = false;
+        bool hasLeftShield = leftTypes.Contains(11);
         foreach (Match m in RxDarShield.Matches(body))
         {
             if (!m.Groups[1].Success && !m.Groups[2].Success)
@@ -439,6 +439,17 @@ public static class ModAnalyzer
     /// Classifies an OAR config.json / user.json file, applying the same combat/magic/movement filters,
     /// right-hand primary weapon rule, Battleaxe vs Warhammer distinction, and 1H off-hand combinations.
     /// </summary>
+    /// <summary>
+    /// Detects DAR special-ability subfolders (e.g. HasMagicEffect(...) without weapon-type conditions)
+    /// so they can be grouped/merged into the same mod's primary combat pack rather than listed separately.
+    /// </summary>
+    public static bool IsDarSpecialAbility(string condText)
+    {
+        if (string.IsNullOrWhiteSpace(condText)) return false;
+        if (RxDarRight.IsMatch(condText) || RxDarLeft.IsMatch(condText)) return false;
+        return Regex.IsMatch(condText, @"\bHasMagicEffect\s*\(", RegexOptions.IgnoreCase);
+    }
+
     public static CombatClassification ClassifyOar(string jsonText, string hintName, IEnumerable<string>? hkxFileNames = null)
     {
         bool isSpecific = jsonText.Contains("\"IsWorn\"", StringComparison.OrdinalIgnoreCase);
@@ -511,7 +522,8 @@ public static class ModAnalyzer
 
         if (WeaponTables.IsOneHandMeleeCode(rightCode))
         {
-            if (hasLeftShield)
+            bool shieldOnLeft = hasLeftShield || leftTypes.Contains(11);
+            if (shieldOnLeft)
             {
                 return rightCode switch
                 {
@@ -522,7 +534,7 @@ public static class ModAnalyzer
                     _ => WeaponTables.DefaultOarMap[rightCode]
                 };
             }
-            if (leftTypes.Any(v => v >= (isOar ? 11 : 10)))
+            if (leftTypes.Any(v => v >= 12 && v <= 16) || (!isOar && leftTypes.Contains(10)))
             {
                 return rightCode switch
                 {
@@ -557,12 +569,11 @@ public static class ModAnalyzer
 
         string rightWord = WeaponTables.BareWeaponWord(rightCode, isOar, hintName);
 
-        // Case 3: 1H Weapon + Shield (or rare 1H Weapon + Magic on left hand)
-        if (hasLeftShield)
+        // Case 3: 1H Weapon + Shield (11) or 1H Weapon + Magic (12..16)
+        if (hasLeftShield || leftTypes.Contains(11))
             return $"{rightWord} + Shield";
 
-        int? leftMagic = leftTypes.FirstOrDefault(v => v >= (isOar ? 11 : 10));
-        if (leftTypes.Any(v => v >= (isOar ? 11 : 10)))
+        if (leftTypes.Any(v => v >= 12 && v <= 16) || (!isOar && leftTypes.Contains(10)))
             return $"{rightWord} + Magic";
 
         int? leftWeapon = leftTypes.FirstOrDefault(v => WeaponTables.IsOneHandMeleeCode(v));

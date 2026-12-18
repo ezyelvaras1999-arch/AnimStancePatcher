@@ -21,7 +21,9 @@ enum class QuickSwitchMode { Showcase = 0, QuickBar = 1, QuickWheel = 2 };
 struct Config {
     std::string           plugin = "AnimStanceLE.esp";
     int                   hotkeyScan = 0;      // DirectInput scan code that toggles the menu, 0 = none (KHA-OS opens it)
-    int                   quickHotkeyScan = 62; // DirectInput scan code for Quick-Switch (default 62 = F4, 0 = disabled)
+    int                   quickHotkeyScan = 62; // encoded input: 1..255=DIK, 256+=Mouse, 0x1000+=Gamepad, 0=disabled
+    int                   quickHotkeyMod  = 0;  // optional modifier input (0 = single input)
+    int                   quickHotkeyHold = 0;  // 0 = click/tap, 1 = hold 2 seconds
     QuickSwitchMode       quickMode = QuickSwitchMode::Showcase;
     int                   slowTimePercent = 20; // 1..100; slow-mo speed while quick menu is open
     int                   quickTextScale = 100;   // 60..180 (%)
@@ -67,7 +69,7 @@ struct Rect {
 };
 struct Layout {
     float scale = 1.f;
-    Rect panel, header, catList, styleList, footer, closeBtn, resizeGrip, catScrollBar, styleScrollBar, quickModeBtns[3], quickSettingsBar, quickKeyBtn, adjustBtns[12];
+    Rect panel, header, catList, styleList, footer, closeBtn, resizeGrip, catScrollBar, styleScrollBar, tabBtns[2], quickModeBtns[3], settingsKeyBtn, settingsModBtn, settingsHoldBtn, settingsEditHudBtn, quickSettingsBar, quickKeyBtn, adjustBtns[12];
     std::vector<Rect> catRows, styleRows;
     int catVisible = 0, styleVisible = 0, catScroll = 0, styleScroll = 0, catTotal = 0, styleTotal = 0;
 };
@@ -77,9 +79,9 @@ Layout make_layout(float screenW, float screenH, int catCount, int styleCount, i
                    int catScroll = 0, int styleScroll = 0,
                    float customX = -1.f, float customY = -1.f, float customW = -1.f, float customH = -1.f);
 
-enum class HitKind { None, Category, Style, Close, HeaderDrag, ResizeGrip, QuickModeBtn, QuickKeyBtn, AdjustBtn };
+enum class HitKind { None, Category, Style, Close, HeaderDrag, ResizeGrip, TabBtn, QuickModeBtn, QuickKeyBtn, SettingsModBtn, SettingsHoldBtn, SettingsEditHudBtn, AdjustBtn };
 struct Hit { HitKind kind = HitKind::None; int index = -1; };
-Hit hit_test(const Layout& l, float x, float y);
+Hit hit_test(const Layout& l, float x, float y, int activeTab = 0);
 
 // ---- navigation ------------------------------------------------------------------------------------
 enum class Key { Up, Down, Left, Right, Enter, Escape };

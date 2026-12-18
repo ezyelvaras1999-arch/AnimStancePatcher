@@ -161,6 +161,20 @@ void set_err(const char* stage, long hr) { std::snprintf(g_err, sizeof g_err, "%
 
 std::string dik_label(int scan) {
     if (scan <= 0) return "None";
+    if (scan >= 0x1000) {
+        int m = scan - 0x1000;
+        switch (m) {
+            case 0x0001: return "Pad Up"; case 0x0002: return "Pad Down";
+            case 0x0004: return "Pad Left"; case 0x0008: return "Pad Right";
+            case 0x0010: return "Pad Start"; case 0x0020: return "Pad Back";
+            case 0x0040: return "Pad L3"; case 0x0080: return "Pad R3";
+            case 0x0100: return "Pad LB"; case 0x0200: return "Pad RB";
+            case 0x1000: return "Pad A"; case 0x2000: return "Pad B";
+            case 0x4000: return "Pad X"; case 0x8000: return "Pad Y";
+            default: { char buf[24]; std::snprintf(buf, sizeof buf, "Pad 0x%X", m); return buf; }
+        }
+    }
+    if (scan >= 256) return "Mouse" + std::to_string(scan - 256);
     if (scan >= 59 && scan <= 68) return "F" + std::to_string(scan - 58);
     if (scan == 87) return "F11";
     if (scan == 88) return "F12";
@@ -198,20 +212,18 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
     b.rect(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, closeHot ? 0xE0803030 : kRow);
     b.frame(L.closeBtn.x, L.closeBtn.y, L.closeBtn.w, L.closeBtn.h, 1.5f * s, closeHot ? kRed : kPanelEdge);
     b.text(L.closeBtn.x + (L.closeBtn.w - b.measure("X", 20 * s)) * .5f, L.closeBtn.y + 5 * s, 20 * s, kText, "X");
-    // Quick-Switch mode selector in header
-    const char* qLabels[3] = { "Showcase", "Bar", "Wheel" };
-    const int curQ = (int)cfg.quickMode;
-    const float qLabelW = b.measure("Quick:", 13 * s);
-    b.text(L.quickModeBtns[0].x - qLabelW - 8 * s, L.quickModeBtns[0].y + 5 * s, 13 * s, kDim, "Quick:");
-    for (int i = 0; i < 3; ++i) {
-        const as::Rect& qb = L.quickModeBtns[i];
-        const bool qAct = (curQ == i);
-        const bool qHot = (m.hover.kind == as::HitKind::QuickModeBtn && m.hover.index == i);
-        b.rect(qb.x, qb.y, qb.w, qb.h, qAct ? kRowSel : (qHot ? kRowHover : kRow));
-        b.frame(qb.x, qb.y, qb.w, qb.h, qAct ? 1.5f * s : 1.f * s, qAct ? kGold : with_alpha(kPanelEdge, 0x80));
-        const float tw = b.measure(qLabels[i], 13 * s);
-        b.text(qb.x + (qb.w - tw) * .5f, qb.y + 5 * s, 13 * s, qAct ? kGold : kText, qLabels[i]);
+    // Header Tabs: MAIN (0) | SETTINGS (1)
+    const char* tabLabels[2] = { "MAIN", "SETTINGS" };
+    for (int i = 0; i < 2; ++i) {
+        const as::Rect& tb = L.tabBtns[i];
+        const bool tAct = (m.activeTab == i);
+        const bool tHot = (m.hover.kind == as::HitKind::TabBtn && m.hover.index == i);
+        b.rect(tb.x, tb.y, tb.w, tb.h, tAct ? kRowSel : (tHot ? kRowHover : kRow));
+        b.frame(tb.x, tb.y, tb.w, tb.h, tAct ? 1.8f * s : 1.f * s, tAct ? kGold : with_alpha(kPanelEdge, 0x80));
+        const float tw = b.measure(tabLabels[i], 14 * s);
+        b.text(tb.x + (tb.w - tw) * .5f, tb.y + 7 * s, 14 * s, tAct ? kGold : kText, tabLabels[i]);
     }
+
     auto draw_scrollbar = [&](const as::Rect& sb, int total, int vis, int scroll) {
         if (total <= vis || vis <= 0) return;
         b.rect(sb.x, sb.y, sb.w, sb.h, 0x601E2733);
@@ -222,79 +234,91 @@ void compose(Batch& b, const Model& m, const as::Layout& L) {
         b.rect(sb.x + 1.f * s, thumbY, sb.w - 2.f * s, thumbH, with_alpha(kGold, 0xD0));
     };
 
-    // categories (scrolled)
-    b.text(L.catList.x + 4 * s, L.catList.y - 24 * s, 14 * s, m.nav.focusCol == 0 ? kGold : kDim, "WEAPON");
-    for (size_t i = 0; i < L.catRows.size(); ++i) {
-        const int idx = L.catScroll + (int)i;
-        if (idx < 0 || idx >= (int)cfg.categories.size()) break;
-        const as::Rect& r = L.catRows[i];
-        const bool sel = idx == m.nav.cat, hot = m.hover.kind == as::HitKind::Category && m.hover.index == idx;
-        b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
-        if (sel) b.rect(r.x, r.y, 4 * s, r.h, kGold);
-        if (sel && m.nav.focusCol == 0) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
-        const std::string& label = cfg.categories[idx].label;
-        const bool inHand = idx == m.equippedCat;
-        const float tagW = inHand ? b.measure("IN HAND", 12 * s) + 16 * s : 0.f;
-        b.text(r.x + 16 * s, r.y + 9 * s, 21 * s, sel ? kText : 0xFFCBC6B8, label, r.w - 28 * s - tagW);
-        if (inHand) {
-            b.rect(r.x + r.w - tagW - 8 * s, r.y + 12 * s, tagW, 22 * s, 0xFF1F6F37);
-            b.text(r.x + r.w - tagW, r.y + 15 * s, 12 * s, 0xFFFFFFFF, "IN HAND");
+    if (m.activeTab == 0) {
+        // Tab 0: MAIN (clean 2-column WEAPON | STYLE)
+        b.text(L.catList.x + 4 * s, L.catList.y - 24 * s, 14 * s, m.nav.focusCol == 0 ? kGold : kDim, "WEAPON");
+        for (size_t i = 0; i < L.catRows.size(); ++i) {
+            const int idx = L.catScroll + (int)i;
+            if (idx < 0 || idx >= (int)cfg.categories.size()) break;
+            const as::Rect& r = L.catRows[i];
+            const bool sel = idx == m.nav.cat, hot = m.hover.kind == as::HitKind::Category && m.hover.index == idx;
+            b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
+            if (sel) b.rect(r.x, r.y, 4 * s, r.h, kGold);
+            if (sel && m.nav.focusCol == 0) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
+            const std::string& label = cfg.categories[idx].label;
+            const bool inHand = idx == m.equippedCat;
+            const float tagW = inHand ? b.measure("IN HAND", 12 * s) + 16 * s : 0.f;
+            b.text(r.x + 16 * s, r.y + 9 * s, 21 * s, sel ? kText : 0xFFCBC6B8, label, r.w - 28 * s - tagW);
+            if (inHand) {
+                b.rect(r.x + r.w - tagW - 8 * s, r.y + 12 * s, tagW, 22 * s, 0xFF1F6F37);
+                b.text(r.x + r.w - tagW, r.y + 15 * s, 12 * s, 0xFFFFFFFF, "IN HAND");
+            }
         }
-    }
-    draw_scrollbar(L.catScrollBar, L.catTotal, L.catVisible, L.catScroll);
+        draw_scrollbar(L.catScrollBar, L.catTotal, L.catVisible, L.catScroll);
 
-    // styles of the selected category (scrolled)
-    const as::Category& cat = cfg.categories[std::max(0, std::min(m.nav.cat, (int)cfg.categories.size() - 1))];
-    const bool stateKnown = m.nativesOk && m.pluginLoaded;
-    const int cur = (m.nav.cat < (int)m.current.size()) ? m.current[m.nav.cat] : 0;
-    b.text(L.styleList.x + 4 * s, L.styleList.y - 24 * s, 14 * s, m.nav.focusCol == 1 ? kGold : kDim, "STYLE");
-    for (size_t i = 0; i < L.styleRows.size(); ++i) {
-        const int idx = L.styleScroll + (int)i;
-        if (idx < 0 || idx >= (int)cat.styles.size()) break;
-        const as::Rect& r = L.styleRows[i];
-        const bool sel = idx == m.nav.style, hot = m.hover.kind == as::HitKind::Style && m.hover.index == idx, active = stateKnown && idx == cur;
-        b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
-        if (sel && m.nav.focusCol == 1) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
-        const float cx = r.x + 28 * s, cy = r.y + r.h * .5f, rad = 9 * s;
-        b.rect(cx - rad, cy - rad, 2 * rad, 2 * rad, active ? kGold : 0xFF4A5666);
-        b.rect(cx - rad + 3 * s, cy - rad + 3 * s, 2 * rad - 6 * s, 2 * rad - 6 * s, active ? 0xFF2A2210 : kRow);
-        if (active) b.rect(cx - rad + 6 * s, cy - rad + 6 * s, 2 * rad - 12 * s, 2 * rad - 12 * s, kGold);
-        const float tagW = active ? b.measure("ACTIVE", 13 * s) + 6 * s : 0.f;
-        b.text(r.x + 54 * s, r.y + 9 * s, 22 * s, active ? kText : 0xFFCBC6B8, cat.styles[idx].name, r.w - 70 * s - tagW);
-        if (active) b.text(r.x + r.w - tagW - 14 * s, r.y + 14 * s, 13 * s, kGreen, "ACTIVE");
-    }
-    draw_scrollbar(L.styleScrollBar, L.styleTotal, L.styleVisible, L.styleScroll);
-    // quick-switch settings bar
-    b.rect(L.quickSettingsBar.x, L.quickSettingsBar.y, L.quickSettingsBar.w, L.quickSettingsBar.h, 0x701A222E);
-    const bool keyHot = m.hover.kind == as::HitKind::QuickKeyBtn;
-    b.rect(L.quickKeyBtn.x, L.quickKeyBtn.y, L.quickKeyBtn.w, L.quickKeyBtn.h, m.capturingQuickKey ? kRowSel : (keyHot ? kRowHover : kRow));
-    b.frame(L.quickKeyBtn.x, L.quickKeyBtn.y, L.quickKeyBtn.w, L.quickKeyBtn.h, 1.f * s, m.capturingQuickKey ? kGold : with_alpha(kPanelEdge, 0x80));
-    const std::string keyTxt = m.capturingQuickKey ? "Press Key" : ("Key: " + dik_label(cfg.quickHotkeyScan));
-    const float ktw = std::min(L.quickKeyBtn.w - 6 * s, b.measure(keyTxt, 12 * s));
-    b.text(L.quickKeyBtn.x + (L.quickKeyBtn.w - ktw) * .5f, L.quickKeyBtn.y + 5 * s, 12 * s, m.capturingQuickKey ? kGold : kText, keyTxt, L.quickKeyBtn.w - 6 * s);
+        const as::Category& cat = cfg.categories[std::max(0, std::min(m.nav.cat, (int)cfg.categories.size() - 1))];
+        const bool stateKnown = m.nativesOk && m.pluginLoaded;
+        const int cur = (m.nav.cat < (int)m.current.size()) ? m.current[m.nav.cat] : 0;
+        b.text(L.styleList.x + 4 * s, L.styleList.y - 24 * s, 14 * s, m.nav.focusCol == 1 ? kGold : kDim, "STYLE");
+        for (size_t i = 0; i < L.styleRows.size(); ++i) {
+            const int idx = L.styleScroll + (int)i;
+            if (idx < 0 || idx >= (int)cat.styles.size()) break;
+            const as::Rect& r = L.styleRows[i];
+            const bool sel = idx == m.nav.style, hot = m.hover.kind == as::HitKind::Style && m.hover.index == idx, active = stateKnown && idx == cur;
+            b.rect(r.x, r.y, r.w, r.h, sel ? kRowSel : (hot ? kRowHover : kRow));
+            if (sel && m.nav.focusCol == 1) b.frame(r.x, r.y, r.w, r.h, 1.5f * s, with_alpha(kGold, 0xB0));
+            const float cx = r.x + 28 * s, cy = r.y + r.h * .5f, rad = 9 * s;
+            b.rect(cx - rad, cy - rad, 2 * rad, 2 * rad, active ? kGold : 0xFF4A5666);
+            b.rect(cx - rad + 3 * s, cy - rad + 3 * s, 2 * rad - 6 * s, 2 * rad - 6 * s, active ? 0xFF2A2210 : kRow);
+            if (active) b.rect(cx - rad + 6 * s, cy - rad + 6 * s, 2 * rad - 12 * s, 2 * rad - 12 * s, kGold);
+            const float tagW = active ? b.measure("ACTIVE", 13 * s) + 6 * s : 0.f;
+            b.text(r.x + 54 * s, r.y + 9 * s, 22 * s, active ? kText : 0xFFCBC6B8, cat.styles[idx].name, r.w - 70 * s - tagW);
+            if (active) b.text(r.x + r.w - tagW - 14 * s, r.y + 14 * s, 13 * s, kGreen, "ACTIVE");
+        }
+        draw_scrollbar(L.styleScrollBar, L.styleTotal, L.styleVisible, L.styleScroll);
+    } else {
+        // Tab 1: SETTINGS (Quick Key + Modifier + Hold Mode + HUD Style + Edit HUD)
+        const float sx0 = L.panel.x + 36.f * s;
+        b.text(sx0, L.settingsKeyBtn.y + 9 * s, 17 * s, kText, "Quick Key:");
+        const bool kHot = (m.hover.kind == as::HitKind::QuickKeyBtn);
+        b.rect(L.settingsKeyBtn.x, L.settingsKeyBtn.y, L.settingsKeyBtn.w, L.settingsKeyBtn.h, m.capturingQuickKey ? kRowSel : (kHot ? kRowHover : kRow));
+        b.frame(L.settingsKeyBtn.x, L.settingsKeyBtn.y, L.settingsKeyBtn.w, L.settingsKeyBtn.h, 1.5f * s, m.capturingQuickKey ? kGold : kPanelEdge);
+        b.text(L.settingsKeyBtn.x + 14 * s, L.settingsKeyBtn.y + 9 * s, 16 * s, m.capturingQuickKey ? kGold : kText,
+               m.capturingQuickKey ? "Press any input..." : dik_label(cfg.quickHotkeyScan), L.settingsKeyBtn.w - 20 * s);
 
-    const char* adjLabels[6] = { "Txt", "Wpn", "WX", "WY", "LX", "LY" };
-    const int adjVals[6] = { cfg.quickTextScale, cfg.quickWeaponScale, cfg.quickWeaponOffX, cfg.quickWeaponOffY, cfg.quickListOffX, cfg.quickListOffY };
-    for (int i = 0; i < 6; ++i) {
-        const as::Rect& minusB = L.adjustBtns[i * 2];
-        const as::Rect& plusB  = L.adjustBtns[i * 2 + 1];
-        const bool mHot = (m.hover.kind == as::HitKind::AdjustBtn && m.hover.index == i * 2);
-        const bool pHot = (m.hover.kind == as::HitKind::AdjustBtn && m.hover.index == i * 2 + 1);
-        b.rect(minusB.x, minusB.y, minusB.w, minusB.h, mHot ? kRowHover : kRow);
-        b.frame(minusB.x, minusB.y, minusB.w, minusB.h, 1.f * s, with_alpha(kPanelEdge, 0x70));
-        b.text(minusB.x + (minusB.w - b.measure("-", 13 * s)) * .5f, minusB.y + 4 * s, 13 * s, kText, "-");
+        b.text(sx0, L.settingsModBtn.y + 9 * s, 17 * s, kText, "Modifier (optional):");
+        const bool mHot = (m.hover.kind == as::HitKind::SettingsModBtn);
+        b.rect(L.settingsModBtn.x, L.settingsModBtn.y, L.settingsModBtn.w, L.settingsModBtn.h, m.capturingModKey ? kRowSel : (mHot ? kRowHover : kRow));
+        b.frame(L.settingsModBtn.x, L.settingsModBtn.y, L.settingsModBtn.w, L.settingsModBtn.h, 1.5f * s, m.capturingModKey ? kGold : kPanelEdge);
+        b.text(L.settingsModBtn.x + 14 * s, L.settingsModBtn.y + 9 * s, 16 * s, m.capturingModKey ? kGold : kText,
+               m.capturingModKey ? "Press modifier (Esc=None)" : dik_label(cfg.quickHotkeyMod), L.settingsModBtn.w - 20 * s);
 
-        b.rect(plusB.x, plusB.y, plusB.w, plusB.h, pHot ? kRowHover : kRow);
-        b.frame(plusB.x, plusB.y, plusB.w, plusB.h, 1.f * s, with_alpha(kPanelEdge, 0x70));
-        b.text(plusB.x + (plusB.w - b.measure("+", 13 * s)) * .5f, plusB.y + 4 * s, 13 * s, kText, "+");
+        b.text(sx0, L.settingsHoldBtn.y + 9 * s, 17 * s, kText, "Trigger Mode:");
+        const bool hHot = (m.hover.kind == as::HitKind::SettingsHoldBtn);
+        b.rect(L.settingsHoldBtn.x, L.settingsHoldBtn.y, L.settingsHoldBtn.w, L.settingsHoldBtn.h, hHot ? kRowHover : kRow);
+        b.frame(L.settingsHoldBtn.x, L.settingsHoldBtn.y, L.settingsHoldBtn.w, L.settingsHoldBtn.h, 1.5f * s, kPanelEdge);
+        b.text(L.settingsHoldBtn.x + 14 * s, L.settingsHoldBtn.y + 9 * s, 16 * s, kGold,
+               cfg.quickHotkeyHold ? "Hold (2 seconds)" : "Tap / Click", L.settingsHoldBtn.w - 20 * s);
 
-        char vbuf[24];
-        if (i < 2) std::snprintf(vbuf, sizeof vbuf, "%s %d%%", adjLabels[i], adjVals[i]);
-        else std::snprintf(vbuf, sizeof vbuf, "%s %d", adjLabels[i], adjVals[i]);
-        const float midX = minusB.x + minusB.w + 2 * s;
-        const float midW = std::max(8.f * s, plusB.x - midX - 2 * s);
-        const float vw = std::min(midW, b.measure(vbuf, 11.5f * s));
-        b.text(midX + (midW - vw) * .5f, minusB.y + 5 * s, 11.5f * s, kDim, vbuf, midW);
+        b.text(sx0, L.quickModeBtns[0].y + 9 * s, 17 * s, kText, "HUD Style:");
+        const char* qLabels[3] = { "Showcase", "Bar", "Wheel" };
+        const int curQ = (int)cfg.quickMode;
+        for (int i = 0; i < 3; ++i) {
+            const as::Rect& qb = L.quickModeBtns[i];
+            const bool qAct = (curQ == i);
+            const bool qHot = (m.hover.kind == as::HitKind::QuickModeBtn && m.hover.index == i);
+            b.rect(qb.x, qb.y, qb.w, qb.h, qAct ? kRowSel : (qHot ? kRowHover : kRow));
+            b.frame(qb.x, qb.y, qb.w, qb.h, qAct ? 1.8f * s : 1.f * s, qAct ? kGold : with_alpha(kPanelEdge, 0x80));
+            const float tw = b.measure(qLabels[i], 15 * s);
+            b.text(qb.x + (qb.w - tw) * .5f, qb.y + 9 * s, 15 * s, qAct ? kGold : kText, qLabels[i]);
+        }
+
+        const bool eHot = (m.hover.kind == as::HitKind::SettingsEditHudBtn);
+        b.rect(L.settingsEditHudBtn.x, L.settingsEditHudBtn.y, L.settingsEditHudBtn.w, L.settingsEditHudBtn.h, eHot ? kRowSel : 0xE01F3247);
+        b.frame(L.settingsEditHudBtn.x, L.settingsEditHudBtn.y, L.settingsEditHudBtn.w, L.settingsEditHudBtn.h, 2.f * s, kGold);
+        const char* eTxt = "Edit HUD Position & Scale";
+        const float ew = b.measure(eTxt, 17 * s);
+        b.text(L.settingsEditHudBtn.x + (L.settingsEditHudBtn.w - ew) * .5f, L.settingsEditHudBtn.y + 12 * s, 17 * s, kGold, eTxt);
     }
 
     // footer
@@ -756,6 +780,22 @@ void compose_quick(Batch& b, Batch& bList, int width, int height, const QuickMod
             const bool sel = (i == qm.selectedIndex), act = (i == qm.activeStyle);
             b.text(lx - tw * 0.5f, ly - 8 * s, 14 * s, sel ? kGold : (act ? kGreen : kText), nm, maxLabelW);
         }
+    }
+
+    if (qm.editing) {
+        const std::string tgt = qm.editTarget == 0 ? "WEAPON RENDER" : "PACK LIST";
+        char hudBuf[160];
+        std::snprintf(hudBuf, sizeof hudBuf, "HUD EDIT MODE  |  Target: %s  |  Text: %d%%  Weapon: %d%%  Wpn(%d,%d)  List(%d,%d)",
+                      tgt.c_str(), qm.textScale, qm.weaponScale, qm.weaponOffX, qm.weaponOffY, qm.listOffX, qm.listOffY);
+        const float bw = std::min((float)width - 40.f, 880.f * s), bh = 62.f * s;
+        const float bx = ((float)width - bw) * 0.5f, by = 22.f * s;
+        b.rect(bx, by, bw, bh, 0xE8101620);
+        b.frame(bx, by, bw, bh, 2.f * s, kGold);
+        const float tw1 = std::min(bw - 24 * s, b.measure(hudBuf, 15 * s));
+        b.text(bx + (bw - tw1) * 0.5f, by + 10 * s, 15 * s, kGold, hudBuf, bw - 24 * s);
+        const std::string hint = "WASD/Arrows/D-Pad: Move   |   Tab/Y: Switch Target   |   Wheel/LB-RB: Scale   |   E/Space/A: Save   |   R/X: Reset   |   Esc/B: Cancel";
+        const float tw2 = std::min(bw - 24 * s, b.measure(hint, 12.5f * s));
+        b.text(bx + (bw - tw2) * 0.5f, by + 36 * s, 12.5f * s, kText, hint, bw - 24 * s);
     }
 
     if (qm.drawPointer && qm.pointerX >= 0) {

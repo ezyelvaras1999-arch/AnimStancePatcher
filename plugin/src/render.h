@@ -19,7 +19,9 @@ struct Model {
     int                equippedCat = -1;      // category of the weapon in hand, -1 if none of the configured ones
     std::vector<int>   current;               // active style per category
     bool               pluginLoaded = true, nativesOk = true;
+    int                activeTab = 0;         // 0 = Main (Classes/Packs), 1 = Settings
     bool               capturingQuickKey = false;
+    bool               capturingModKey = false;
     std::string        status;
     StatusKind         statusKind = StatusKind::Info;
     float              pointerX = -1, pointerY = -1;
@@ -42,6 +44,8 @@ struct QuickModel {
     int                      weaponOffY = 0;
     int                      listOffX = 0;
     int                      listOffY = 0;
+    bool                     editing = false;
+    int                      editTarget = 0;  // 0 = Weapon, 1 = List
     std::string              toastTitle;
     std::string              toastSub;
     float                    pointerX = -1.f, pointerY = -1.f;

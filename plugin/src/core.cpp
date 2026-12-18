@@ -75,6 +75,8 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
             if (iequals(key, "Plugin")) { if (!val.empty()) general->plugin = val; }
             else if (iequals(key, "Hotkey")) { uint32_t v; if (parse_uint(val, v)) general->hotkeyScan = (int)v; else warn(lineNo, "bad Hotkey"); }
             else if (iequals(key, "QuickHotkey")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyScan = (int)v; else warn(lineNo, "bad QuickHotkey"); }
+            else if (iequals(key, "QuickHotkeyMod")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyMod = (int)v; else warn(lineNo, "bad QuickHotkeyMod"); }
+            else if (iequals(key, "QuickHotkeyHold")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyHold = (v ? 1 : 0); else warn(lineNo, "bad QuickHotkeyHold"); }
             else if (iequals(key, "QuickMode")) {
                 if (iequals(val, "0") || iequals(val, "showcase") || iequals(val, "toast")) general->quickMode = QuickSwitchMode::Showcase;
                 else if (iequals(val, "1") || iequals(val, "bar")) general->quickMode = QuickSwitchMode::QuickBar;
@@ -390,10 +392,21 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
     l.panel = { px, py, pw, ph };
     l.header = { px, py, pw, 74.f * s };
     l.closeBtn = { px + pw - 50.f * s, py + 18.f * s, 34.f * s, 34.f * s };
-    const float qBtnW = 72.f * s, qBtnH = 26.f * s, qGap = 6.f * s;
-    const float qRight = l.closeBtn.x - 14.f * s;
+    // Two main tabs in header: MAIN (0) and SETTINGS (1)
+    const float tabW = 104.f * s, tabH = 30.f * s, tabGap = 8.f * s;
+    const float tabRight = l.closeBtn.x - 16.f * s;
+    l.tabBtns[0] = { tabRight - 2 * tabW - tabGap, py + 20.f * s, tabW, tabH };
+    l.tabBtns[1] = { tabRight - tabW, py + 20.f * s, tabW, tabH };
+
+    // Settings tab controls (inside panel body)
+    const float sx0 = px + 36.f * s, sy0 = py + 114.f * s, setW = pw - 72.f * s;
+    l.settingsKeyBtn = { sx0 + 220.f * s, sy0, 220.f * s, 38.f * s };
+    l.settingsModBtn = { sx0 + 220.f * s, sy0 + 50.f * s, 220.f * s, 38.f * s };
+    l.settingsHoldBtn = { sx0 + 220.f * s, sy0 + 100.f * s, 220.f * s, 38.f * s };
+    const float mW = 128.f * s, mGap = 10.f * s;
     for (int i = 0; i < 3; ++i)
-        l.quickModeBtns[i] = { qRight - (3 - i) * qBtnW - (2 - i) * qGap, py + 22.f * s, qBtnW, qBtnH };
+        l.quickModeBtns[i] = { sx0 + 220.f * s + i * (mW + mGap), sy0 + 152.f * s, mW, 38.f * s };
+    l.settingsEditHudBtn = { sx0, sy0 + 216.f * s, std::min(360.f * s, setW), 46.f * s };
     l.resizeGrip = { px + pw - 26.f * s, py + ph - 26.f * s, 26.f * s, 26.f * s };
 
     const float listTop = py + 96.f * s;
@@ -442,13 +455,18 @@ Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRow
     return l;
 }
 
-Hit hit_test(const Layout& l, float x, float y) {
+Hit hit_test(const Layout& l, float x, float y, int activeTab) {
     if (l.closeBtn.contains(x, y)) return { HitKind::Close, 0 };
-    for (int i = 0; i < 3; ++i)
-        if (l.quickModeBtns[i].contains(x, y)) return { HitKind::QuickModeBtn, i };
-    if (l.quickKeyBtn.contains(x, y)) return { HitKind::QuickKeyBtn, 0 };
-    for (int i = 0; i < 12; ++i)
-        if (l.adjustBtns[i].contains(x, y)) return { HitKind::AdjustBtn, i };
+    for (int i = 0; i < 2; ++i)
+        if (l.tabBtns[i].contains(x, y)) return { HitKind::TabBtn, i };
+    if (activeTab == 1) {
+        for (int i = 0; i < 3; ++i)
+            if (l.quickModeBtns[i].contains(x, y)) return { HitKind::QuickModeBtn, i };
+        if (l.settingsKeyBtn.contains(x, y)) return { HitKind::QuickKeyBtn, 0 };
+        if (l.settingsModBtn.contains(x, y)) return { HitKind::SettingsModBtn, 0 };
+        if (l.settingsHoldBtn.contains(x, y)) return { HitKind::SettingsHoldBtn, 0 };
+        if (l.settingsEditHudBtn.contains(x, y)) return { HitKind::SettingsEditHudBtn, 0 };
+    }
     if (l.resizeGrip.contains(x, y)) return { HitKind::ResizeGrip, 0 };
     if (l.header.contains(x, y)) return { HitKind::HeaderDrag, 0 };
     for (size_t i = 0; i < l.catRows.size(); ++i)

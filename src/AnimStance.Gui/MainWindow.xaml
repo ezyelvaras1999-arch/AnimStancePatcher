@@ -188,21 +188,13 @@
                     <ComboBoxItem Content="Home" Tag="199"/>
                     <ComboBoxItem Content="End" Tag="207"/>
                 </ComboBox>
-                <TextBlock x:Name="QuickHotkeyLabel" Text="Quick Key:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
-                <ComboBox x:Name="QuickHotkeyCombo" Width="88" Margin="0,0,10,0"
-                          Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"
-                          SelectionChanged="QuickHotkeyCombo_SelectionChanged">
-                    <ComboBoxItem Content="Off" Tag="0"/>
-                    <ComboBoxItem Content="F4" Tag="62"/>
-                    <ComboBoxItem Content="F6" Tag="64"/>
-                    <ComboBoxItem Content="F7" Tag="65"/>
-                    <ComboBoxItem Content="F8" Tag="66"/>
-                    <ComboBoxItem Content="F9" Tag="67"/>
-                    <ComboBoxItem Content="G" Tag="34"/>
-                    <ComboBoxItem Content="V" Tag="47"/>
-                    <ComboBoxItem Content="X" Tag="45"/>
-                    <ComboBoxItem Content="Z" Tag="44"/>
-                </ComboBox>
+                <TextBlock x:Name="QuickHotkeyLabel" Text="Quick:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,5,0"/>
+                <Button x:Name="QuickKeyCaptureBtn" Content="F4" Click="QuickKeyCaptureBtn_Click" Padding="8,4" Margin="0,0,4,0"
+                        Background="#0F1B33" BorderBrush="#2563EB" ToolTip="Click then press Keyboard / Mouse / Gamepad input"/>
+                <Button x:Name="QuickModCaptureBtn" Content="Mod: None" Click="QuickModCaptureBtn_Click" Padding="8,4" Margin="0,0,4,0"
+                        Background="#0F1B33" BorderBrush="#1D2B4A" ToolTip="Optional modifier input (Esc clears)"/>
+                <Button x:Name="QuickHoldToggleBtn" Content="Tap" Click="QuickHoldToggleBtn_Click" Padding="8,4" Margin="0,0,10,0"
+                        Background="#0F1B33" BorderBrush="#1D2B4A" ToolTip="Toggle Tap/Click vs Hold 2s"/>
                 <TextBlock x:Name="LanguageLabel" Text="Language:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,6,0"/>
                 <ComboBox x:Name="LanguageCombo" Width="135" Margin="0,0,10,0"
                           Background="#E2E8F0" Foreground="#0F172A" BorderBrush="#2563EB"
@@ -274,6 +266,7 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="DetectedHeaderText" Text="Detected Combat Packs / Sets"
                                FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
@@ -290,7 +283,9 @@
                             Padding="10,3" Margin="0,0,6,0" Background="#0F1B33" BorderBrush="#2563EB"/>
                     <Button x:Name="ManageAddedBtn" Grid.Column="4" Content="Manage Added" Click="ManageAddedBtn_Click"
                             Padding="10,3" Margin="0,0,6,0" Background="#0F1B33" BorderBrush="#60A5FA"/>
-                    <Button x:Name="ExpandListBtn" Grid.Column="5" Content="Expand List" Click="ExpandListBtn_Click" Padding="10,3"/>
+                    <Button x:Name="ToggleFoldersBtn" Grid.Column="5" Content="Hide Folders" Click="ToggleFoldersBtn_Click" Padding="10,3" Margin="0,0,6,0"
+                            Background="#0F1B33" BorderBrush="#1D2B4A"/>
+                    <Button x:Name="ExpandListBtn" Grid.Column="6" Content="Expand List" Click="ExpandListBtn_Click" Padding="10,3"/>
                 </Grid>
 
                 <DataGrid x:Name="CandidatesGrid" Grid.Row="1"
@@ -353,9 +348,18 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
-                            <TextBlock x:Name="ManualPacksHeader" Text="Packs (Click for details • Drag onto a class →)"
-                                       FontWeight="SemiBold" Foreground="#93C5FD" Margin="2,0,0,6"/>
+                            <Grid Margin="2,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ManualPacksHeader" Text="Packs (Multi-select • Drag onto class →)"
+                                           FontWeight="SemiBold" Foreground="#93C5FD" VerticalAlignment="Center"/>
+                                <Button x:Name="ManualSortBtn" Grid.Column="1" Content="Sort: Name" Click="ManualSortBtn_Click"
+                                        Padding="8,2" FontSize="11" Background="#0F1B33" BorderBrush="#2563EB"/>
+                            </Grid>
                             <ListBox x:Name="ManualPacksList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                                     SelectionMode="Extended"
                                      Foreground="#FFFFFF" SelectionChanged="ManualPacksList_SelectionChanged"
                                      PreviewMouseLeftButtonDown="ManualPacksList_PreviewMouseLeftButtonDown"
                                      MouseMove="ManualPacksList_MouseMove">
@@ -447,13 +451,16 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
                     <TextBlock x:Name="EditNameLabel" Grid.Column="0" Text="Edit Name:" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="0,0,8,0"/>
                     <TextBox x:Name="EditMenuNameBox" Grid.Column="1" Padding="8,4" Margin="0,0,6,0" KeyDown="EditMenuNameBox_KeyDown"/>
-                    <Button x:Name="ApplyNameBtn" Grid.Column="2" Content="Apply Name" Click="ApplyMenuName_Click" Padding="10,4" Margin="0,0,12,0"/>
-                    <Button x:Name="RemoveSelectedBtn" Grid.Column="3" Content="Remove Selected" Click="RemoveSelectedItems_Click" Padding="10,4" Margin="0,0,6,0"/>
-                    <Button x:Name="ClearListBtn" Grid.Column="4" Content="Clear List" Click="ClearAllItems_Click" Padding="10,4"
+                    <Button x:Name="ApplyNameBtn" Grid.Column="2" Content="Apply Name" Click="ApplyMenuName_Click" Padding="10,4" Margin="0,0,8,0"/>
+                    <Button x:Name="MergePacksBtn" Grid.Column="3" Content="Merge Packs" Click="MergePacksBtn_Click" Padding="10,4" Margin="0,0,6,0"
+                            Background="#0B2E1A" BorderBrush="#4ADE80" Foreground="#FFFFFF" ToolTip="Combine 2+ selected packs into one slot"/>
+                    <Button x:Name="RemoveSelectedBtn" Grid.Column="4" Content="Remove Selected" Click="RemoveSelectedItems_Click" Padding="10,4" Margin="0,0,6,0"/>
+                    <Button x:Name="ClearListBtn" Grid.Column="5" Content="Clear List" Click="ClearAllItems_Click" Padding="10,4"
                             Background="#7F1D1D" BorderBrush="#EF4444" Foreground="#FFFFFF"/>
                 </Grid>
             </Grid>

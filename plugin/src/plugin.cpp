@@ -31,7 +31,17 @@ as::Config       g_cfg;
 bool             g_cfgOk = false;
 
 volatile LONG    g_open = 0, g_quickOpen = 0, g_hosted = 0, g_inputInstalled = 0;
+int              g_activeTab = 0;                    // 0 = MAIN, 1 = SETTINGS
 bool             g_capturingQuickKey = false;
+bool             g_capturingModKey = false;
+bool             g_hudEditMode = false;
+int              g_hudEditTarget = 0;                // 0 = WEAPON, 1 = PACK LIST
+int              g_bkTextScale = 100, g_bkWeaponScale = 100;
+int              g_bkWeaponOffX = 0, g_bkWeaponOffY = 0, g_bkListOffX = 0, g_bkListOffY = 0;
+DWORD            g_holdStartTick = 0;
+bool             g_holdTriggered = false;
+bool             g_modHeld = false;
+bool             g_mainHeld = false;
 as::Nav          g_nav;
 int              g_quickCat = 0, g_quickSel = 0, g_quickScroll = 0;
 DWORD            g_quickOpenedAt = 0, g_lastWheelTick = 0;
@@ -186,6 +196,68 @@ void save_ini_setting(const char* key, int value) {
     }
 }
 
+int encode_input_code(uint32_t device, uint32_t scan) {
+    if (device == kDevice_Keyboard) return (scan > 0 && scan <= 255) ? (int)scan : 0;
+    if (device == kDevice_Mouse) return (scan == 264 || scan == 265) ? 0 : (256 + (int)scan);
+    if (device == kDevice_Gamepad) return scan ? (0x1000 + (int)scan) : 0;
+    return 0;
+}
+
+bool matches_input_code(int code, uint32_t device, uint32_t scan) {
+    if (code <= 0) return false;
+    return encode_input_code(device, scan) == code;
+}
+
+void save_hud_settings() {
+    save_ini_setting("QuickTextScale", g_cfg.quickTextScale);
+    save_ini_setting("QuickWeaponScale", g_cfg.quickWeaponScale);
+    save_ini_setting("QuickWeaponOffX", g_cfg.quickWeaponOffX);
+    save_ini_setting("QuickWeaponOffY", g_cfg.quickWeaponOffY);
+    save_ini_setting("QuickListOffX", g_cfg.quickListOffX);
+    save_ini_setting("QuickListOffY", g_cfg.quickListOffY);
+}
+
+void enter_hud_edit() {
+    g_hudEditMode = true;
+    g_hudEditTarget = 0;
+    g_bkTextScale = g_cfg.quickTextScale;
+    g_bkWeaponScale = g_cfg.quickWeaponScale;
+    g_bkWeaponOffX = g_cfg.quickWeaponOffX;
+    g_bkWeaponOffY = g_cfg.quickWeaponOffY;
+    g_bkListOffX = g_cfg.quickListOffX;
+    g_bkListOffY = g_cfg.quickListOffY;
+    // Ensure we have a valid category to preview
+    if (g_cfg.categories.empty()) { g_hudEditMode = false; return; }
+    const game::Snapshot s = game::snapshot();
+    const game::EquippedPeek ep = game::peek_equipped();
+    int eq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(s);
+    if (eq < 0 || eq >= (int)g_cfg.categories.size()) eq = 0;
+    g_quickCat = eq;
+    const std::vector<int> cur = current_styles(s);
+    g_quickSel = (eq < (int)cur.size()) ? cur[eq] : 0;
+    const int sc = (int)g_cfg.categories[eq].styles.size();
+    const int vis = ui::quick_bar_visible_rows(sc);
+    g_quickScroll = std::max(0, std::min(g_quickSel - vis + 1, std::max(0, sc - vis)));
+    set_status("HUD Edit Mode active", ui::StatusKind::Info);
+}
+
+void exit_hud_edit(bool save) {
+    if (!g_hudEditMode) return;
+    if (save) {
+        save_hud_settings();
+        set_status("HUD position & scale saved", ui::StatusKind::Ok);
+    } else {
+        g_cfg.quickTextScale = g_bkTextScale;
+        g_cfg.quickWeaponScale = g_bkWeaponScale;
+        g_cfg.quickWeaponOffX = g_bkWeaponOffX;
+        g_cfg.quickWeaponOffY = g_bkWeaponOffY;
+        g_cfg.quickListOffX = g_bkListOffX;
+        g_cfg.quickListOffY = g_bkListOffY;
+        set_status("HUD edit cancelled", ui::StatusKind::Info);
+    }
+    g_hudEditMode = false;
+}
+
 void scroll_main_by(int step) {
     if (g_w <= 0 || g_cfg.categories.empty()) return;
     const as::Layout layout = current_layout();
@@ -253,7 +325,10 @@ void open_menu() {
     const int sc = g_nav.cat < (int)g_cfg.categories.size() ? (int)g_cfg.categories[g_nav.cat].styles.size() : 0;
     g_nav.styleScroll = std::max(0, std::min(g_nav.style - vis + 1, std::max(0, sc - vis)));
     if (g_nav.style < g_nav.styleScroll) g_nav.styleScroll = g_nav.style;
+    g_activeTab = 0;
     g_capturingQuickKey = false;
+    g_capturingModKey = false;
+    g_hudEditMode = false;
     g_dragMode = 0;
     g_hover = as::Hit();
     g_px = g_py = -1.f;
@@ -267,6 +342,8 @@ void open_menu() {
 }
 void close_menu() {
     g_capturingQuickKey = false;
+    g_capturingModKey = false;
+    if (g_hudEditMode) exit_hud_edit(false);
     if (!InterlockedExchange(&g_open, 0)) return;
     aslog("menu closed");
 }
@@ -367,6 +444,130 @@ void handle_event(const InputEvent* e) {
 
     if (b->value == 0.f || b->duration != 0.f) return;   // a fresh press only
 
+    // HUD Edit Mode: redirect navigation, target switch, scale, reset, save, cancel
+    if (g_open && g_hudEditMode) {
+        UiLock l;
+        auto clamp_v = [](int v, int lo, int hi) { return std::max(lo, std::min(hi, v)); };
+        const int moveStep = 16;
+        if (e->device == kDevice_Mouse && (b->scan == 264 || b->scan == 265)) {
+            const int dir = (b->scan == 264) ? 1 : -1;
+            if (g_hudEditTarget == 0) g_cfg.quickWeaponScale = clamp_v(g_cfg.quickWeaponScale + dir * 10, 60, 200);
+            else g_cfg.quickTextScale = clamp_v(g_cfg.quickTextScale + dir * 10, 60, 180);
+            return;
+        }
+        if (e->device == kDevice_Keyboard) {
+            if (b->scan == 1) { exit_hud_edit(false); return; } // Esc = cancel
+            if (b->scan == 15) { g_hudEditTarget = 1 - g_hudEditTarget; return; } // Tab = switch target
+            if (b->scan == 18 || b->scan == 28 || b->scan == 57) { exit_hud_edit(true); return; } // E / Enter / Space = save
+            if (b->scan == 19) { // R = reset defaults
+                g_cfg.quickTextScale = 100; g_cfg.quickWeaponScale = 100;
+                g_cfg.quickWeaponOffX = 0; g_cfg.quickWeaponOffY = 0;
+                g_cfg.quickListOffX = 0; g_cfg.quickListOffY = 0;
+                return;
+            }
+            if (b->scan == 26 || b->scan == 27) { // [ / ] = scale
+                const int dir = (b->scan == 27) ? 1 : -1;
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponScale = clamp_v(g_cfg.quickWeaponScale + dir * 10, 60, 200);
+                else g_cfg.quickTextScale = clamp_v(g_cfg.quickTextScale + dir * 10, 60, 180);
+                return;
+            }
+            if (b->scan == 17 || b->scan == 200) { // W / Up
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffY = clamp_v(g_cfg.quickWeaponOffY - moveStep, -500, 500);
+                else g_cfg.quickListOffY = clamp_v(g_cfg.quickListOffY - moveStep, -500, 500);
+                return;
+            }
+            if (b->scan == 31 || b->scan == 208) { // S / Down
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffY = clamp_v(g_cfg.quickWeaponOffY + moveStep, -500, 500);
+                else g_cfg.quickListOffY = clamp_v(g_cfg.quickListOffY + moveStep, -500, 500);
+                return;
+            }
+            if (b->scan == 30 || b->scan == 203) { // A / Left
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffX = clamp_v(g_cfg.quickWeaponOffX - moveStep, -500, 500);
+                else g_cfg.quickListOffX = clamp_v(g_cfg.quickListOffX - moveStep, -500, 500);
+                return;
+            }
+            if (b->scan == 32 || b->scan == 205) { // D / Right
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffX = clamp_v(g_cfg.quickWeaponOffX + moveStep, -500, 500);
+                else g_cfg.quickListOffX = clamp_v(g_cfg.quickListOffX + moveStep, -500, 500);
+                return;
+            }
+        } else if (e->device == kDevice_Gamepad) {
+            if (b->scan & 0x2000) { exit_hud_edit(false); return; } // B = cancel
+            if (b->scan & 0x8000) { g_hudEditTarget = 1 - g_hudEditTarget; return; } // Y = switch target
+            if (b->scan & (0x1000 | 0x0010)) { exit_hud_edit(true); return; } // A / Start = save
+            if (b->scan & 0x4000) { // X = reset
+                g_cfg.quickTextScale = 100; g_cfg.quickWeaponScale = 100;
+                g_cfg.quickWeaponOffX = 0; g_cfg.quickWeaponOffY = 0;
+                g_cfg.quickListOffX = 0; g_cfg.quickListOffY = 0;
+                return;
+            }
+            if (b->scan & 0x0100) { // LB = scale down
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponScale = clamp_v(g_cfg.quickWeaponScale - 10, 60, 200);
+                else g_cfg.quickTextScale = clamp_v(g_cfg.quickTextScale - 10, 60, 180);
+                return;
+            }
+            if (b->scan & 0x0200) { // RB = scale up
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponScale = clamp_v(g_cfg.quickWeaponScale + 10, 60, 200);
+                else g_cfg.quickTextScale = clamp_v(g_cfg.quickTextScale + 10, 60, 180);
+                return;
+            }
+            if (b->scan & 0x0001) {
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffY = clamp_v(g_cfg.quickWeaponOffY - moveStep, -500, 500);
+                else g_cfg.quickListOffY = clamp_v(g_cfg.quickListOffY - moveStep, -500, 500);
+                return;
+            }
+            if (b->scan & 0x0002) {
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffY = clamp_v(g_cfg.quickWeaponOffY + moveStep, -500, 500);
+                else g_cfg.quickListOffY = clamp_v(g_cfg.quickListOffY + moveStep, -500, 500);
+                return;
+            }
+            if (b->scan & 0x0004) {
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffX = clamp_v(g_cfg.quickWeaponOffX - moveStep, -500, 500);
+                else g_cfg.quickListOffX = clamp_v(g_cfg.quickListOffX - moveStep, -500, 500);
+                return;
+            }
+            if (b->scan & 0x0008) {
+                if (g_hudEditTarget == 0) g_cfg.quickWeaponOffX = clamp_v(g_cfg.quickWeaponOffX + moveStep, -500, 500);
+                else g_cfg.quickListOffX = clamp_v(g_cfg.quickListOffX + moveStep, -500, 500);
+                return;
+            }
+        }
+        return;
+    }
+
+    // Free input capture for Quick Key or Modifier (Keyboard / Mouse / Gamepad)
+    if (g_open && (g_capturingQuickKey || g_capturingModKey)) {
+        if (e->device == kDevice_Mouse && (b->scan == 264 || b->scan == 265)) return;
+        UiLock l;
+        if (e->device == kDevice_Keyboard && b->scan == 1) {
+            if (g_capturingModKey) {
+                g_cfg.quickHotkeyMod = 0;
+                save_ini_setting("QuickHotkeyMod", 0);
+                g_capturingModKey = false;
+                set_status("Modifier cleared (single input)", ui::StatusKind::Info);
+            } else {
+                g_capturingQuickKey = false;
+                set_status("Hotkey capture cancelled", ui::StatusKind::Info);
+            }
+            return;
+        }
+        const int code = encode_input_code(e->device, b->scan);
+        if (code > 0) {
+            if (g_capturingModKey) {
+                g_cfg.quickHotkeyMod = code;
+                save_ini_setting("QuickHotkeyMod", code);
+                g_capturingModKey = false;
+                set_status("Modifier input updated", ui::StatusKind::Ok);
+            } else {
+                g_cfg.quickHotkeyScan = code;
+                save_ini_setting("QuickHotkey", code);
+                g_capturingQuickKey = false;
+                set_status("Quick-Switch input updated", ui::StatusKind::Ok);
+            }
+        }
+        return;
+    }
+
     // DirectInput Mouse Wheel (scan 264 = WheelUp, 265 = WheelDown)
     if (e->device == kDevice_Mouse) {
         if (b->scan == 264 || b->scan == 265) {
@@ -375,7 +576,7 @@ void handle_event(const InputEvent* e) {
                 g_lastWheelTick = now;
                 const int step = (b->scan == 264) ? -1 : 1;
                 UiLock l;
-                if (g_open) scroll_main_by(step);
+                if (g_open && g_activeTab == 0) scroll_main_by(step);
                 else if (g_quickOpen) on_quick_key(step < 0 ? as::Key::Up : as::Key::Down);
             }
         }
@@ -383,25 +584,12 @@ void handle_event(const InputEvent* e) {
     }
 
     if (e->device != kDevice_Keyboard && e->device != kDevice_Gamepad) return;
-    if (g_open && g_capturingQuickKey && e->device == kDevice_Keyboard) {
-        UiLock l;
-        if (b->scan == 1) {
-            g_capturingQuickKey = false;
-            set_status("Hotkey capture cancelled", ui::StatusKind::Info);
-        } else {
-            g_cfg.quickHotkeyScan = (int)b->scan;
-            save_ini_setting("QuickHotkey", g_cfg.quickHotkeyScan);
-            g_capturingQuickKey = false;
-            set_status("Quick-Switch hotkey updated", ui::StatusKind::Ok);
-        }
-        return;
-    }
     if (e->device == kDevice_Keyboard && g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) {
         if (g_open) close_menu();
         else { close_quick(true); open_menu(); }
         return;
     }
-    if (g_quickOpen && e->device == kDevice_Keyboard && g_cfg.quickHotkeyScan && b->scan == (uint32_t)g_cfg.quickHotkeyScan) {
+    if (g_quickOpen && g_cfg.quickHotkeyScan && matches_input_code(g_cfg.quickHotkeyScan, e->device, b->scan)) {
         close_quick(true);
         return;
     }
@@ -426,13 +614,40 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
     }
     if (head && g_cfgOk) {
         int guard = 0;
+        const DWORD now = GetTickCount();
         for (const InputEvent* e = *head; e && game::readable(e, sizeof(ButtonEvent)) && guard < 64; e = e->next, ++guard) {
-            if (e->type != kEvent_Button || e->device != kDevice_Keyboard) continue;
+            if (e->type != kEvent_Button) continue;
             const ButtonEvent* b = (const ButtonEvent*)e;
-            if (b->value != 0.f && b->duration == 0.f) {
-                if (g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) toggle_menu();
-                else if (g_cfg.quickHotkeyScan && b->scan == (uint32_t)g_cfg.quickHotkeyScan) trigger_quick();
+            if (e->device == kDevice_Keyboard && b->value != 0.f && b->duration == 0.f &&
+                g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) {
+                toggle_menu();
+                continue;
             }
+            const bool isMod = g_cfg.quickHotkeyMod > 0 && matches_input_code(g_cfg.quickHotkeyMod, e->device, b->scan);
+            const bool isMain = g_cfg.quickHotkeyScan > 0 && matches_input_code(g_cfg.quickHotkeyScan, e->device, b->scan);
+            if (isMod) {
+                g_modHeld = (b->value != 0.f);
+                if (!g_modHeld) { g_holdStartTick = 0; g_holdTriggered = false; }
+            }
+            if (isMain) {
+                const bool down = (b->value != 0.f);
+                if (!down) { g_mainHeld = false; g_holdStartTick = 0; g_holdTriggered = false; continue; }
+                const bool fresh = (b->duration == 0.f);
+                g_mainHeld = true;
+                const bool comboOk = (g_cfg.quickHotkeyMod <= 0) || g_modHeld;
+                if (comboOk) {
+                    if (g_cfg.quickHotkeyHold == 0) {
+                        if (fresh) trigger_quick();
+                    } else {
+                        if (g_holdStartTick == 0) { g_holdStartTick = now; g_holdTriggered = false; }
+                    }
+                }
+            }
+        }
+        if (g_cfg.quickHotkeyHold != 0 && g_mainHeld && ((g_cfg.quickHotkeyMod <= 0) || g_modHeld) &&
+            g_holdStartTick != 0 && !g_holdTriggered && (now - g_holdStartTick) >= 2000) {
+            g_holdTriggered = true;
+            trigger_quick();
         }
     }
     g_previous(self, head);
@@ -642,7 +857,9 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
     m.equippedCat = liveEq;
     m.current = current_styles(snap);
     m.pluginLoaded = snap.pluginLoaded; m.nativesOk = snap.nativesOk;
+    m.activeTab = g_activeTab;
     m.capturingQuickKey = g_capturingQuickKey;
+    m.capturingModKey = g_capturingModKey;
     m.status = g_status; m.statusKind = g_statusKind;
     const as::Layout layout = current_layout();
     CURSORINFO ci; ci.cbSize = sizeof ci;
@@ -652,7 +869,32 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
     static bool loggedFirst = false;
     if (!loggedFirst) { loggedFirst = true; aslog("first RenderFrame: %dx%d device=%p hwnd=%p", width, height, device, hwnd); }
     bool drawOk = true;
-    if (g_open) {
+    if (g_open && g_hudEditMode) {
+        const int editCat = (g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) ? g_quickCat : 0;
+        if (editCat < (int)g_cfg.categories.size()) {
+            const uint32_t liveForm = ep.valid ? ep.weaponFormId : snap.weaponFormId;
+            ui::QuickModel qm;
+            qm.kind = (g_cfg.quickMode == as::QuickSwitchMode::QuickWheel) ? ui::QuickOverlayKind::QuickWheel
+                    : ((g_cfg.quickMode == as::QuickSwitchMode::QuickBar) ? ui::QuickOverlayKind::QuickBar : ui::QuickOverlayKind::Showcase);
+            qm.catId = g_cfg.categories[editCat].id;
+            qm.catLabel = g_cfg.categories[editCat].label;
+            qm.weaponName = ep.valid ? ep.weaponName : snap.weaponName;
+            qm.previewTex = fetch_runicwheel_preview((IDirect3DDevice9*)device, liveForm);
+            qm.styles = g_cfg.categories[editCat].styles;
+            qm.activeStyle = (editCat < (int)m.current.size()) ? m.current[editCat] : 0;
+            qm.selectedIndex = g_quickSel;
+            qm.scroll = g_quickScroll;
+            qm.textScale = g_cfg.quickTextScale;
+            qm.weaponScale = g_cfg.quickWeaponScale;
+            qm.weaponOffX = g_cfg.quickWeaponOffX;
+            qm.weaponOffY = g_cfg.quickWeaponOffY;
+            qm.listOffX = g_cfg.quickListOffX;
+            qm.listOffY = g_cfg.quickListOffY;
+            qm.editing = true;
+            qm.editTarget = g_hudEditTarget;
+            drawOk = ui::draw_quick((IDirect3DDevice9*)device, width, height, qm);
+        }
+    } else if (g_open) {
         drawOk = ui::draw((IDirect3DDevice9*)device, width, height, m, layout);
     } else if (g_quickOpen) {
         if (ep.valid && liveEq >= 0 && liveEq < (int)g_cfg.categories.size() && liveEq != g_quickCat) {
@@ -769,17 +1011,32 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                 return true;
             }
             const as::Layout layout = current_layout();
-            g_hover = as::hit_test(layout, g_px, g_py);
+            g_hover = as::hit_test(layout, g_px, g_py, g_activeTab);
             if (msg == 0x0201) {
                 if (g_hover.kind == as::HitKind::Close) {
                     close_menu();
+                } else if (g_hover.kind == as::HitKind::TabBtn) {
+                    g_activeTab = (g_hover.index == 1) ? 1 : 0;
+                    g_capturingQuickKey = false;
+                    g_capturingModKey = false;
                 } else if (g_hover.kind == as::HitKind::QuickModeBtn) {
                     g_cfg.quickMode = (as::QuickSwitchMode)g_hover.index;
                     save_ini_setting("QuickMode", (int)g_cfg.quickMode);
-                    set_status(std::string("Quick-Switch mode: ") + (g_hover.index == 0 ? "Showcase (Slow-Mo)" : (g_hover.index == 1 ? "Quick Bar" : "Quick Wheel")), ui::StatusKind::Info);
+                    set_status(std::string("HUD Style: ") + (g_hover.index == 0 ? "Showcase (Slow-Mo)" : (g_hover.index == 1 ? "Quick Bar" : "Quick Wheel")), ui::StatusKind::Info);
                 } else if (g_hover.kind == as::HitKind::QuickKeyBtn) {
+                    g_capturingModKey = false;
                     g_capturingQuickKey = !g_capturingQuickKey;
-                    set_status(g_capturingQuickKey ? "Press any key for Quick-Switch (Esc to cancel)..." : "", ui::StatusKind::Info);
+                    set_status(g_capturingQuickKey ? "Press any Keyboard/Mouse/Gamepad input (Esc cancel)..." : "", ui::StatusKind::Info);
+                } else if (g_hover.kind == as::HitKind::SettingsModBtn) {
+                    g_capturingQuickKey = false;
+                    g_capturingModKey = !g_capturingModKey;
+                    set_status(g_capturingModKey ? "Press Modifier input (Esc to clear/single input)..." : "", ui::StatusKind::Info);
+                } else if (g_hover.kind == as::HitKind::SettingsHoldBtn) {
+                    g_cfg.quickHotkeyHold = g_cfg.quickHotkeyHold ? 0 : 1;
+                    save_ini_setting("QuickHotkeyHold", g_cfg.quickHotkeyHold);
+                    set_status(g_cfg.quickHotkeyHold ? "Trigger mode: Hold 2s" : "Trigger mode: Tap / Click", ui::StatusKind::Ok);
+                } else if (g_hover.kind == as::HitKind::SettingsEditHudBtn) {
+                    enter_hud_edit();
                 } else if (g_hover.kind == as::HitKind::AdjustBtn) {
                     const int seg = g_hover.index / 2;
                     const int dir = (g_hover.index % 2 == 0) ? -1 : 1;
@@ -802,9 +1059,9 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                     g_dragOrigX = layout.panel.x; g_dragOrigY = layout.panel.y;
                     g_dragOrigW = layout.panel.w; g_dragOrigH = layout.panel.h;
                     if (g_panelX < 0.f) { g_panelX = layout.panel.x; g_panelY = layout.panel.y; g_panelW = layout.panel.w; g_panelH = layout.panel.h; }
-                } else if (g_hover.kind == as::HitKind::Category) {
+                } else if (g_activeTab == 0 && !g_hudEditMode && g_hover.kind == as::HitKind::Category) {
                     g_nav.cat = g_hover.index; g_nav.style = 0; g_nav.styleScroll = 0; g_nav.focusCol = 0;
-                } else if (g_hover.kind == as::HitKind::Style) {
+                } else if (g_activeTab == 0 && !g_hudEditMode && g_hover.kind == as::HitKind::Style) {
                     g_nav.style = g_hover.index; g_nav.focusCol = 1; choose(g_nav.cat, g_nav.style);
                 }
             }
