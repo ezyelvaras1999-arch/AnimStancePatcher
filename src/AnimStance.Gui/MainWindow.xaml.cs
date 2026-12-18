@@ -62,6 +62,12 @@ public sealed class PatchCandidateItem : INotifyPropertyChanged
         get => _manualBadge;
         set { if (_manualBadge != value) { _manualBadge = value; OnPropertyChanged(); } }
     }
+    private bool _isClassHighlighted;
+    public bool IsClassHighlighted
+    {
+        get => _isClassHighlighted;
+        set { if (_isClassHighlighted != value) { _isClassHighlighted = value; OnPropertyChanged(); } }
+    }
     public bool IsSpecificWeapon { get; init; }
     public bool AlreadyPatched { get; init; }
     public uint? ExistingEffectId { get; init; }
@@ -638,40 +644,112 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void ManualClassesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        string? selCat = (ManualClassesList.SelectedItem as WeaponClassDropItem)?.CategoryId;
+        foreach (var cand in _allCandidates)
+        {
+            cand.IsClassHighlighted = !string.IsNullOrEmpty(selCat) &&
+                string.Equals(cand.CategoryId, selCat, StringComparison.OrdinalIgnoreCase) &&
+                (cand.Selected || cand.AlreadyPatched);
+        }
+    }
+
     private void ManualClass_Drop(object sender, DragEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.Tag is not string targetCat) return;
         if (!e.Data.GetDataPresent(typeof(PatchCandidateItem))) return;
         if (e.Data.GetData(typeof(PatchCandidateItem)) is not PatchCandidateItem item) return;
 
+        string targetLabel = WeaponTables.CategoryLabels.TryGetValue(targetCat, out var tl) ? tl : targetCat;
+
+        // Block adding the exact same pack to the exact same class twice
+        bool dupInSameClass = _allCandidates.Any(c =>
+            !ReferenceEquals(c, item) &&
+            string.Equals(c.TargetFilePath, item.TargetFilePath, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(c.CategoryId, targetCat, StringComparison.OrdinalIgnoreCase))
+            || (item.Selected && string.Equals(item.CategoryId, targetCat, StringComparison.OrdinalIgnoreCase));
+
+        if (dupInSameClass)
+        {
+            string dupTitle = _lang == "pt-BR" ? "Pack Duplicado" : (_lang == "es" ? "Pack Duplicado" : "Duplicate Pack");
+            string dupMsg = _lang == "pt-BR"
+                ? $"O pack '{item.MenuName}' já está atribuído à classe '{targetLabel}'.\nNão é permitido adicionar o mesmo pack duas vezes na mesma classe."
+                : $"Pack '{item.MenuName}' is already assigned to '{targetLabel}'.\nAdding the same pack twice to the same class is not allowed.";
+            MessageBox.Show(this, dupMsg, dupTitle, MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        // Warn on 1H vs 2H mismatch
         bool src2h = IsTwoHandCategory(item.CategoryId);
         bool src1h = IsOneHandCategory(item.CategoryId);
         bool dst2h = IsTwoHandCategory(targetCat);
         bool dst1h = IsOneHandCategory(targetCat);
-        string targetLabel = WeaponTables.CategoryLabels.TryGetValue(targetCat, out var tl) ? tl : targetCat;
-
         if ((src2h && dst1h) || (src1h && dst2h))
         {
             string warnTitle = _lang == "pt-BR" ? "Aviso de Classe Incompatível" : (_lang == "es" ? "Aviso de Clase Incompatible" : "Class Mismatch Warning");
             string warnMsg = _lang == "pt-BR"
                 ? $"Você está tentando atribuir uma animação '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) para a classe '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\nDeseja continuar mesmo assim?"
-                : (_lang == "es"
-                    ? $"Estás intentando asignar una animación '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) a la clase '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\n¿Deseas continuar de todos modos?"
-                    : $"You are assigning a '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) animation to '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\nDo you want to continue anyway?");
+                : $"You are assigning a '{item.CombinationLabel}' ({(src2h ? "2H" : "1H")}) animation to '{targetLabel}' ({(dst2h ? "2H" : "1H")}).\n\nDo you want to continue anyway?";
             if (MessageBox.Show(this, warnMsg, warnTitle, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return;
         }
 
-        item.CategoryId = targetCat;
-        item.CombinationLabel = targetLabel;
-        item.Selected = true;
-        item.ManualBadge = $"→ {targetLabel}";
-        item.StatusLabel = _lang == "pt-BR" ? $"Atribuído: {targetLabel}" : (_lang == "es" ? $"Asignado: {targetLabel}" : $"Assigned: {targetLabel}");
+        // If already assigned to another class, offer Duplicate (keep both) vs Move
+        bool duplicate = false;
+        if (item.Selected && !string.Equals(item.CategoryId, targetCat, StringComparison.OrdinalIgnoreCase))
+        {
+            string qTitle = _lang == "pt-BR" ? "Duplicar ou Mover Pack?" : (_lang == "es" ? "¿Duplicar o Mover?" : "Duplicate or Move Pack?");
+            string qMsg = _lang == "pt-BR"
+                ? $"O pack '{item.MenuName}' já está atribuído a '{item.CombinationLabel}'.\n\nSim = DUPLICAR para '{targetLabel}' (manter em ambas as classes)\nNão = MOVER para '{targetLabel}'\nCancelar = Abortar"
+                : $"Pack '{item.MenuName}' is already assigned to '{item.CombinationLabel}'.\n\nYes = DUPLICATE to '{targetLabel}' (keep both classes)\nNo = MOVE to '{targetLabel}'\nCancel = Abort";
+            var res = MessageBox.Show(this, qMsg, qTitle, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (res == MessageBoxResult.Cancel) return;
+            duplicate = (res == MessageBoxResult.Yes);
+        }
+
+        if (duplicate)
+        {
+            var copy = new PatchCandidateItem
+            {
+                Selected = true,
+                ModName = item.ModName,
+                ModRoot = item.ModRoot,
+                BaseDir = item.BaseDir,
+                Kind = item.Kind,
+                TargetFilePath = item.TargetFilePath,
+                AllTargetFilePaths = item.AllTargetFilePaths,
+                RelativeTarget = item.RelativeTarget,
+                CategoryId = targetCat,
+                CombinationLabel = targetLabel,
+                IsSpecificWeapon = item.IsSpecificWeapon,
+                AlreadyPatched = false,
+                NeedsAttention = item.NeedsAttention,
+                AttentionReason = item.AttentionReason,
+                StatusKey = "ready",
+                StatusLabel = _lang == "pt-BR" ? $"Duplicado: {targetLabel}" : $"Duplicated: {targetLabel}",
+                ManualBadge = $"→ {targetLabel}",
+                MenuName = $"{item.MenuName} ({targetLabel})"
+            };
+            int idx = _allCandidates.IndexOf(item);
+            if (idx >= 0 && idx + 1 <= _allCandidates.Count) _allCandidates.Insert(idx + 1, copy);
+            else _allCandidates.Add(copy);
+            SetStatus(_lang == "pt-BR" ? $"Pack duplicado para {targetLabel}." : $"Pack duplicated to {targetLabel}.", false);
+        }
+        else
+        {
+            item.CategoryId = targetCat;
+            item.CombinationLabel = targetLabel;
+            item.Selected = true;
+            item.ManualBadge = $"→ {targetLabel}";
+            item.StatusLabel = _lang == "pt-BR" ? $"Atribuído: {targetLabel}" : $"Assigned: {targetLabel}";
+            SetStatus(_lang == "pt-BR" ? $"'{item.MenuName}' atribuído para {targetLabel}. Clique em Aplicar quando terminar."
+                : $"'{item.MenuName}' assigned to {targetLabel}. Click Apply when done.", false);
+        }
+
         RefreshManualClassCounts();
+        ManualClassesList_SelectionChanged(ManualClassesList, null!);
         UpdatePreviewsForItem(item);
-        SetStatus(_lang == "pt-BR" ? $"'{item.MenuName}' atribuído para {targetLabel}. Clique em Aplicar quando terminar."
-            : (_lang == "es" ? $"'{item.MenuName}' asignado a {targetLabel}."
-            : $"'{item.MenuName}' assigned to {targetLabel}. Click Apply when done."), false);
     }
 
     private void ManageAddedBtn_Click(object sender, RoutedEventArgs e)
@@ -688,6 +766,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = new SolidColorBrush(Color.FromRgb(0x07, 0x0A, 0x10)),
             Foreground = WhiteBrush,
+            Resources = this.Resources,
             ResizeMode = ResizeMode.CanResize
         };
 
@@ -703,8 +782,12 @@ public partial class MainWindow : Window
             IsReadOnly = true,
             SelectionMode = DataGridSelectionMode.Single,
             Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x0E, 0x17)),
+            RowBackground = new SolidColorBrush(Color.FromRgb(0x0A, 0x0F, 0x1A)),
+            AlternatingRowBackground = new SolidColorBrush(Color.FromRgb(0x0E, 0x16, 0x26)),
             Foreground = WhiteBrush,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x2B, 0x4A)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x3A, 0x8A)),
+            BorderThickness = new Thickness(1),
+            AlternationCount = 2,
             GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
             HorizontalGridLinesBrush = new SolidColorBrush(Color.FromRgb(0x17, 0x25, 0x42)),
             HeadersVisibility = DataGridHeadersVisibility.Column
@@ -722,12 +805,22 @@ public partial class MainWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var nameBox = new TextBox { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var nameBox = new TextBox
+        {
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x0E, 0x17)),
+            Foreground = WhiteBrush,
+            CaretBrush = new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x3A, 0x8A)),
+            Padding = new Thickness(8, 5, 8, 5)
+        };
         var catBox = new ComboBox
         {
             Margin = new Thickness(0, 0, 8, 0),
-            Background = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+            Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x1B, 0x33)),
             Foreground = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
             VerticalAlignment = VerticalAlignment.Center
         };
         foreach (string cid in WeaponTables.CategoryOrder)
@@ -1073,6 +1166,18 @@ public partial class MainWindow : Window
 
         bool includeSpecificWeapons = IncludeSpecificWeaponsCheckBox.IsChecked == true;
         var modRoots = DiscoverModRoots(targetPath, BaseModDirBox.Text.Trim(), OutputDirBox.Text.Trim(), _registry.PluginName);
+        if (ActiveModsOnlyCheckBox?.IsChecked == true && _detectedEnv != null && _detectedEnv.EnabledModNames.Count > 0)
+        {
+            var activeSet = new HashSet<string>(_detectedEnv.EnabledModNames, StringComparer.OrdinalIgnoreCase);
+            var filtered = modRoots.Where(r =>
+            {
+                string folderName = Path.GetFileName(r.TrimEnd('/', '\\'));
+                return activeSet.Contains(folderName);
+            }).ToList();
+            // Only apply filter if targetPath is the mods root itself (don't hide a single folder dragged directly)
+            if (filtered.Count > 0 || modRoots.Count > 1)
+                modRoots = filtered;
+        }
         int skippedNonCombat = 0;
         int skippedAlreadyRegistered = 0;
         int attentionCount = 0;
