@@ -300,12 +300,36 @@ public static class ModAnalyzer
         "IsTalking", "IsBleedingOut", "IsUnconscious"
     };
 
-    private static readonly string[] NonCombatHkxPrefixes =
+    private static readonly Regex RxDarNpcOnly = new(@"\bNOT\s+IsActorBase\s*\(\s*""Skyrim\.esm""\s*\|\s*0x0*7\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly string[] NonCombatHkxSubstrings =
     {
-        "mt_run", "mt_sprint", "mt_walk", "mt_jump", "mt_fall", "mt_sneak", "mt_swim",
-        "chair_", "bed_", "bench_", "throne_", "eat", "drink", "alchemy", "enchant",
-        "smithing", "grindstone", "workbench", "tanning", "woodchop", "mining", "idle_"
+        "sprint", "blockhit", "blockidle", "blockanticipate", "guardbreak",
+        "maxsu_shield", "maxsu_weapon", "_equip", "_unequip", "_walk", "_run",
+        "_idle", "idledummy", "mt_run", "mt_sprint", "mt_walk", "mt_jump",
+        "mt_fall", "mt_sneak", "mt_swim", "chair_", "bed_", "bench_", "throne_",
+        "eat", "drink", "alchemy", "enchant", "smithing", "grindstone", "workbench",
+        "tanning", "woodchop", "mining"
     };
+
+    private static readonly string[] AttackMovesetIndicators =
+    {
+        "attack", "powerattack", "mco_", "adxp_", "combo", "bash", "parry", "riposte",
+        "bow_draw", "bow_release", "crossbow_reload", "dodge"
+    };
+
+    private static bool IsNonMovesetHkxOnly(IEnumerable<string>? hkxFileNames)
+    {
+        if (hkxFileNames == null) return false;
+        var list = hkxFileNames
+            .Select(f => Path.GetFileNameWithoutExtension(f) ?? string.Empty)
+            .Where(n => n.Length > 0)
+            .ToList();
+        if (list.Count == 0) return false;
+        bool hasAttack = list.Any(n => AttackMovesetIndicators.Any(a => n.Contains(a, StringComparison.OrdinalIgnoreCase)));
+        if (hasAttack) return false;
+        return list.All(n => NonCombatHkxSubstrings.Any(nc => n.Contains(nc, StringComparison.OrdinalIgnoreCase)));
+    }
 
     private static readonly string[] CombatHkxIndicators =
     {
@@ -373,6 +397,12 @@ public static class ModAnalyzer
         string body = string.Join("\n", bodyLines);
 
         bool isSpecific = RxIsWorn.IsMatch(body);
+
+        if (RxDarNpcOnly.IsMatch(body))
+            return new CombatClassification(false, string.Empty, string.Empty, "Pack exclusivo para NPC (NOT Player)", isSpecific);
+
+        if (IsNonMovesetHkxOnly(hkxFileNames))
+            return new CombatClassification(false, string.Empty, string.Empty, "Pack de sprint/blockhit/idle/walk (não é moveset de combate)", isSpecific);
 
         if (RxDarRightEmpty.IsMatch(body))
             return new CombatClassification(false, string.Empty, string.Empty, "Mão direita vazia IsEquippedRightType() — movimento/fora de combate", isSpecific);
@@ -470,6 +500,14 @@ public static class ModAnalyzer
         {
             return new CombatClassification(false, string.Empty, string.Empty, $"JSON inválido: {ex.Message}", isSpecific);
         }
+
+        bool isOarNpcOnly = Regex.IsMatch(jsonText, @"""condition""\s*:\s*""IsActorBase""[\s\S]{0,220}""negated""\s*:\s*true[\s\S]{0,220}""0*7""", RegexOptions.IgnoreCase)
+            || Regex.IsMatch(jsonText, @"""condition""\s*:\s*""IsActorBase""[\s\S]{0,220}""0*7""[\s\S]{0,220}""negated""\s*:\s*true", RegexOptions.IgnoreCase);
+        if (isOarNpcOnly)
+            return new CombatClassification(false, string.Empty, string.Empty, "Pack exclusivo para NPC (NOT Player)", isSpecific);
+
+        if (IsNonMovesetHkxOnly(hkxFileNames))
+            return new CombatClassification(false, string.Empty, string.Empty, "Pack de sprint/blockhit/idle/walk (não é moveset de combate)", isSpecific);
 
         if (rightTypes.Any(v => v >= 11) && !rightTypes.Any(v => v >= 0 && v <= 10))
             return new CombatClassification(false, string.Empty, string.Empty, "Animação de magia (>= 11) ignorada", isSpecific);
@@ -698,12 +736,8 @@ public static class ModAnalyzer
                 return true;
         }
 
-        if (hkxFileNames != null)
-        {
-            var list = hkxFileNames.Select(Path.GetFileNameWithoutExtension).Where(n => !string.IsNullOrEmpty(n)).ToList();
-            if (list.Count > 0 && list.All(n => NonCombatHkxPrefixes.Any(p => n!.StartsWith(p, StringComparison.OrdinalIgnoreCase))))
-                return true;
-        }
+        if (IsNonMovesetHkxOnly(hkxFileNames))
+            return true;
         return false;
     }
 

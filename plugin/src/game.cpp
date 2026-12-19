@@ -220,6 +220,22 @@ void do_switch(int cat, int style) {
     for (size_t i = 0; i < c.styles.size(); ++i) if (c.styles[i].selectorLocal) present[i] = has_spell(p, spell_for(c.styles[i].selectorLocal));
     const std::vector<as::Op> ops = as::plan_switch(c, style, present);
     aslog("switch %s -> '%s': %d operation(s)", c.id.c_str(), c.styles[style].name.c_str(), (int)ops.size());
+    // Remove conflicting selector spells from sibling categories in the same 1H family
+    // so a 1H pack (e.g. OneHandSword) never overrides SwordShield / SwordMagic / DualSword in OAR/DAR.
+    const auto siblings = as::family_siblings(c.id);
+    for (const char* sibId : siblings) {
+        const int sibIdx = as::find_category(*g_cfg, sibId);
+        if (sibIdx < 0 || sibIdx >= (int)g_cfg->categories.size()) continue;
+        const as::Category& sc = g_cfg->categories[sibIdx];
+        for (const as::Style& st : sc.styles) {
+            if (!st.selectorLocal) continue;
+            void* sp = spell_for(st.selectorLocal);
+            if (sp && has_spell(p, sp)) {
+                const bool r = ((SpellFn)kActorRemoveSpell)(p, sp);
+                aslog("  RemoveSibling %s %06X -> %s", sibId, st.selectorLocal, r ? "true" : "false");
+            }
+        }
+    }
     for (const as::Op& op : ops) {
         void* sp = spell_for(op.selectorLocal);
         if (!sp) { fail("selector spell missing (is the selector plugin enabled?)"); return; }

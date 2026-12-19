@@ -145,6 +145,8 @@ public partial class MainWindow : Window
     private string? _selectedManualClassId;
 
     private int _menuHotkeyCode;
+    private int _menuHotkeyModCode;
+    private int _menuHotkeyHold;
     private int _quickHotkeyCode = 62;
     private int _quickHotkeyModCode;
     private int _quickHotkeyHold;
@@ -161,6 +163,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var wa = SystemParameters.WorkArea;
+        if (Width > wa.Width - 20) Width = Math.Max(MinWidth, wa.Width - 20);
+        if (Height > wa.Height - 24) Height = Math.Max(MinHeight, wa.Height - 24);
+        Left = wa.Left + Math.Max(0, (wa.Width - Width) * 0.5);
+        Top = wa.Top + Math.Max(0, (wa.Height - Height) * 0.5);
         CandidatesGrid.ItemsSource = _visibleCandidates;
         ManualPacksList.ItemsSource = _visibleCandidates;
 
@@ -379,7 +386,10 @@ public partial class MainWindow : Window
 
     private void UpdateHotkeyButtons()
     {
-        MenuHotkeyRcBtn.Content = $"Menu Hotkey: {FormatInputCode(_menuHotkeyCode)}";
+        string mk = FormatInputCode(_menuHotkeyCode);
+        if (_menuHotkeyModCode > 0) mk = $"{FormatInputCode(_menuHotkeyModCode)} + {mk}";
+        if (_menuHotkeyHold != 0) mk += " (Hold)";
+        MenuHotkeyRcBtn.Content = $"Menu Hotkey: {mk}";
         string qk = FormatInputCode(_quickHotkeyCode);
         if (_quickHotkeyModCode > 0) qk = $"{FormatInputCode(_quickHotkeyModCode)} + {qk}";
         if (_quickHotkeyHold != 0) qk += " (Hold)";
@@ -406,8 +416,8 @@ public partial class MainWindow : Window
         };
 
         int curMain = isQuick ? _quickHotkeyCode : _menuHotkeyCode;
-        int curMod = isQuick ? _quickHotkeyModCode : 0;
-        int curHold = isQuick ? _quickHotkeyHold : 0;
+        int curMod = isQuick ? _quickHotkeyModCode : _menuHotkeyModCode;
+        int curHold = isQuick ? _quickHotkeyHold : _menuHotkeyHold;
         int captureMode = 0; // 0=none, 1=main, 2=mod
 
         var root = new StackPanel { Margin = new Thickness(16) };
@@ -496,7 +506,11 @@ public partial class MainWindow : Window
             else
             {
                 _menuHotkeyCode = curMain;
+                _menuHotkeyModCode = curMod;
+                _menuHotkeyHold = curHold;
                 WriteIniIntSetting("Hotkey", _menuHotkeyCode);
+                WriteIniIntSetting("HotkeyMod", _menuHotkeyModCode);
+                WriteIniIntSetting("HotkeyHold", _menuHotkeyHold);
             }
             UpdateHotkeyButtons();
             win.Close();
@@ -504,7 +518,7 @@ public partial class MainWindow : Window
 
         root.Children.Add(noneBtn);
         root.Children.Add(oneKeyBtn);
-        if (isQuick) { root.Children.Add(twoKeyBtn); root.Children.Add(holdBtn); }
+        root.Children.Add(twoKeyBtn); root.Children.Add(holdBtn);
         root.Children.Add(saveBtn);
 
         win.Content = root;
@@ -868,6 +882,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void RemoveHighlightedPacks(IList<PatchCandidateItem> toRemove)
+    {
+        if (toRemove.Count == 0) return;
+        foreach (var it in toRemove.ToList()) _allCandidates.Remove(it);
+        RefreshVisibleCandidates();
+        RefreshManualClassCounts();
+        UpdateManualHighlights();
+        SetStatus($"Removed {toRemove.Count} pack(s) from list.", false);
+    }
+
     private void ManualPacksList_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Space)
@@ -880,6 +904,11 @@ public partial class MainWindow : Window
                 RefreshManualClassCounts();
                 UpdateManualHighlights();
             }
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Delete || e.Key == Key.Back)
+        {
+            RemoveHighlightedPacks(ManualPacksList.SelectedItems.Cast<PatchCandidateItem>().ToList());
             e.Handled = true;
         }
     }
@@ -1298,6 +1327,8 @@ public partial class MainWindow : Window
             {
                 string line = rawLine.Trim();
                 if (line.StartsWith("Hotkey=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line["Hotkey=".Length..].Trim(), out int v)) _menuHotkeyCode = v;
+                else if (line.StartsWith("HotkeyMod=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line["HotkeyMod=".Length..].Trim(), out int mm)) _menuHotkeyModCode = mm;
+                else if (line.StartsWith("HotkeyHold=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line["HotkeyHold=".Length..].Trim(), out int mh)) _menuHotkeyHold = mh;
                 else if (line.StartsWith("QuickHotkey=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line["QuickHotkey=".Length..].Trim(), out int q)) _quickHotkeyCode = q;
                 else if (line.StartsWith("QuickHotkeyMod=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line["QuickHotkeyMod=".Length..].Trim(), out int m)) _quickHotkeyModCode = m;
                 else if (line.StartsWith("QuickHotkeyHold=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line["QuickHotkeyHold=".Length..].Trim(), out int h)) _quickHotkeyHold = h;
@@ -1529,6 +1560,11 @@ public partial class MainWindow : Window
                 bool targetState = !highlighted.All(i => i.Selected);
                 foreach (var it in highlighted) it.Selected = targetState;
             }
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Delete || e.Key == Key.Back)
+        {
+            RemoveHighlightedPacks(CandidatesGrid.SelectedItems.Cast<PatchCandidateItem>().ToList());
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)

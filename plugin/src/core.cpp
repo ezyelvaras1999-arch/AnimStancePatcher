@@ -74,6 +74,8 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
             if (!general) continue;
             if (iequals(key, "Plugin")) { if (!val.empty()) general->plugin = val; }
             else if (iequals(key, "Hotkey")) { uint32_t v; if (parse_uint(val, v)) general->hotkeyScan = (int)v; else warn(lineNo, "bad Hotkey"); }
+            else if (iequals(key, "HotkeyMod")) { uint32_t v; if (parse_uint(val, v)) general->hotkeyMod = (int)v; else warn(lineNo, "bad HotkeyMod"); }
+            else if (iequals(key, "HotkeyHold")) { uint32_t v; if (parse_uint(val, v)) general->hotkeyHold = (v ? 1 : 0); else warn(lineNo, "bad HotkeyHold"); }
             else if (iequals(key, "QuickHotkey")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyScan = (int)v; else warn(lineNo, "bad QuickHotkey"); }
             else if (iequals(key, "QuickHotkeyMod")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyMod = (int)v; else warn(lineNo, "bad QuickHotkeyMod"); }
             else if (iequals(key, "QuickHotkeyHold")) { uint32_t v; if (parse_uint(val, v)) general->quickHotkeyHold = (v ? 1 : 0); else warn(lineNo, "bad QuickHotkeyHold"); }
@@ -360,6 +362,30 @@ std::vector<Op> plan_switch(const Category& cat, int target, const std::vector<b
     if (t.selectorLocal != 0 && !(target < (int)present.size() && present[target]))
         ops.push_back(Op{ OpKind::Add, t.selectorLocal });
     return ops;
+}
+
+
+std::vector<const char*> family_siblings(const std::string& catId) {
+    static const char* kSword[]  = { "OneHandSword", "DualSword", "SwordShield", "SwordMagic" };
+    static const char* kDagger[] = { "Dagger", "DualDagger", "DaggerShield", "DaggerMagic" };
+    static const char* kAxe[]    = { "OneHandAxe", "DualAxe", "AxeShield", "AxeMagic" };
+    static const char* kMace[]   = { "OneHandMace", "DualMace", "MaceShield", "MaceMagic" };
+    static const char* kRapier[] = { "AARapier", "AADualRapier" };
+    auto match = [&](const char* const* arr, size_t n) -> std::vector<const char*> {
+        for (size_t i = 0; i < n; ++i)
+            if (catId == arr[i]) {
+                std::vector<const char*> out;
+                for (size_t j = 0; j < n; ++j) if (j != i) out.push_back(arr[j]);
+                return out;
+            }
+        return {};
+    };
+    if (auto v = match(kSword, 4); !v.empty()) return v;
+    if (auto v = match(kDagger, 4); !v.empty()) return v;
+    if (auto v = match(kAxe, 4); !v.empty()) return v;
+    if (auto v = match(kMace, 4); !v.empty()) return v;
+    if (auto v = match(kRapier, 2); !v.empty()) return v;
+    return {};
 }
 
 int detect_current(const Category& cat, const std::vector<bool>& present) {

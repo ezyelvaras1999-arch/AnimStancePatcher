@@ -42,6 +42,10 @@ DWORD            g_holdStartTick = 0;
 bool             g_holdTriggered = false;
 bool             g_modHeld = false;
 bool             g_mainHeld = false;
+DWORD            g_menuHoldStartTick = 0;
+bool             g_menuHoldTriggered = false;
+bool             g_menuModHeld = false;
+bool             g_menuMainHeld = false;
 as::Nav          g_nav;
 int              g_quickCat = 0, g_quickSel = 0, g_quickScroll = 0;
 DWORD            g_quickOpenedAt = 0, g_lastWheelTick = 0;
@@ -618,9 +622,26 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
         for (const InputEvent* e = *head; e && game::readable(e, sizeof(ButtonEvent)) && guard < 64; e = e->next, ++guard) {
             if (e->type != kEvent_Button) continue;
             const ButtonEvent* b = (const ButtonEvent*)e;
-            if (e->device == kDevice_Keyboard && b->value != 0.f && b->duration == 0.f &&
-                g_cfg.hotkeyScan && b->scan == (uint32_t)g_cfg.hotkeyScan) {
-                toggle_menu();
+            const bool isMenuMod = g_cfg.hotkeyMod > 0 && matches_input_code(g_cfg.hotkeyMod, e->device, b->scan);
+            const bool isMenuMain = g_cfg.hotkeyScan > 0 && matches_input_code(g_cfg.hotkeyScan, e->device, b->scan);
+            if (isMenuMod) {
+                g_menuModHeld = (b->value != 0.f);
+                if (!g_menuModHeld) { g_menuHoldStartTick = 0; g_menuHoldTriggered = false; }
+            }
+            if (isMenuMain) {
+                const bool down = (b->value != 0.f);
+                if (!down) { g_menuMainHeld = false; g_menuHoldStartTick = 0; g_menuHoldTriggered = false; continue; }
+                const bool fresh = (b->duration == 0.f);
+                g_menuMainHeld = true;
+                const bool mComboOk = (g_cfg.hotkeyMod <= 0) || g_menuModHeld;
+                if (mComboOk) {
+                    if (g_cfg.hotkeyHold == 0) {
+                        if (fresh) toggle_menu();
+                    } else if (g_menuHoldStartTick == 0) {
+                        g_menuHoldStartTick = now;
+                        g_menuHoldTriggered = false;
+                    }
+                }
                 continue;
             }
             const bool isMod = g_cfg.quickHotkeyMod > 0 && matches_input_code(g_cfg.quickHotkeyMod, e->device, b->scan);
@@ -648,6 +669,11 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
             g_holdStartTick != 0 && !g_holdTriggered && (now - g_holdStartTick) >= 2000) {
             g_holdTriggered = true;
             trigger_quick();
+        }
+        if (g_cfg.hotkeyHold != 0 && g_menuMainHeld && ((g_cfg.hotkeyMod <= 0) || g_menuModHeld) &&
+            g_menuHoldStartTick != 0 && !g_menuHoldTriggered && (now - g_menuHoldStartTick) >= 2000) {
+            g_menuHoldTriggered = true;
+            toggle_menu();
         }
     }
     g_previous(self, head);

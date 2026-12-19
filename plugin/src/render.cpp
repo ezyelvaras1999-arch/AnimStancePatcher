@@ -442,6 +442,8 @@ void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string
     const bool isDual = catId.find("Dual") != std::string::npos;
     const bool hasShield = catId.find("Shield") != std::string::npos;
     const bool hasMagic = catId.find("Magic") != std::string::npos;
+    const float wCX = (hasShield || hasMagic) ? (cx + 42.f * s) : cx;
+    const float wCY = (hasShield || hasMagic) ? (cy - 4.f * s) : cy;
 
     // Subtle radial halo behind the weapon silhouette (no box/square!)
     draw_disc(b, cx, cy, 102.f * s, 0x22D9BE7F, 32);
@@ -523,10 +525,10 @@ void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string
     }
     if (catId.find("Axe") != std::string::npos || catId == "AAHalberd") {
         const bool twoH = (catId == "TwoHandAxe" || catId == "AAHalberd");
-        draw_rot_rect(b, cx + 3 * s, cy + 4 * s, (twoH ? 168.f : 128.f) * s, 9 * s, -0.78f, 0x55000000);
-        draw_rot_rect(b, cx, cy, (twoH ? 168.f : 128.f) * s, 9 * s, -0.78f, woodDark);
-        draw_rot_rect(b, cx, cy, (twoH ? 164.f : 124.f) * s, 4.5f * s, -0.78f, wood);
-        const float hx = cx + (twoH ? 42.f : 32.f) * s, hy = cy - (twoH ? 42.f : 32.f) * s;
+        draw_rot_rect(b, wCX + 3 * s, wCY + 4 * s, (twoH ? 168.f : 128.f) * s, 9 * s, -0.78f, 0x55000000);
+        draw_rot_rect(b, wCX, wCY, (twoH ? 168.f : 128.f) * s, 9 * s, -0.78f, woodDark);
+        draw_rot_rect(b, wCX, wCY, (twoH ? 164.f : 124.f) * s, 4.5f * s, -0.78f, wood);
+        const float hx = wCX + (twoH ? 42.f : 32.f) * s, hy = wCY - (twoH ? 42.f : 32.f) * s;
         // Bearded curved axe head
         b.tri(hx, hy, hx + 38 * s, hy - 18 * s, hx + 28 * s, hy + 28 * s, steelDark);
         b.tri(hx + 22 * s, hy - 12 * s, hx + 40 * s, hy - 20 * s, hx + 30 * s, hy + 30 * s, steelHi);
@@ -537,10 +539,10 @@ void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string
         }
     } else if (catId.find("Mace") != std::string::npos || catId == "TwoHandWarhammer") {
         const bool twoH = (catId == "TwoHandWarhammer");
-        draw_rot_rect(b, cx + 3 * s, cy + 4 * s, (twoH ? 168.f : 122.f) * s, 9 * s, -0.78f, 0x55000000);
-        draw_rot_rect(b, cx, cy, (twoH ? 168.f : 122.f) * s, 9 * s, -0.78f, woodDark);
-        draw_rot_rect(b, cx, cy, (twoH ? 164.f : 118.f) * s, 4.5f * s, -0.78f, wood);
-        const float hx = cx + (twoH ? 40.f : 34.f) * s, hy = cy - (twoH ? 40.f : 34.f) * s;
+        draw_rot_rect(b, wCX + 3 * s, wCY + 4 * s, (twoH ? 168.f : 122.f) * s, 9 * s, -0.78f, 0x55000000);
+        draw_rot_rect(b, wCX, wCY, (twoH ? 168.f : 122.f) * s, 9 * s, -0.78f, woodDark);
+        draw_rot_rect(b, wCX, wCY, (twoH ? 164.f : 118.f) * s, 4.5f * s, -0.78f, wood);
+        const float hx = wCX + (twoH ? 40.f : 34.f) * s, hy = wCY - (twoH ? 40.f : 34.f) * s;
         draw_rot_rect(b, hx, hy, twoH ? 56 * s : 36 * s, twoH ? 28 * s : 24 * s, -0.78f + 1.57f, steelDark);
         draw_rot_rect(b, hx + 1 * s, hy - 1 * s, twoH ? 46 * s : 28 * s, twoH ? 16 * s : 14 * s, -0.78f + 1.57f, steel);
         draw_disc(b, hx, hy, 6.5f * s, gold, 10);
@@ -555,28 +557,49 @@ void draw_weapon_render(Batch& b, float cx, float cy, float s, const std::string
         b.tri(cx + 46 * s, cy - 46 * s, cx + 52 * s, cy - 42 * s, cx + 82 * s, cy - 82 * s, steelDark);
         draw_disc(b, cx + 47 * s, cy - 47 * s, 5.5f * s, gold, 10);
     } else if (catId.find("Dagger") != std::string::npos) {
-        draw_sword_shape(b, cx, cy, s, 0.62f, -0.78f, true);
+        draw_sword_shape(b, wCX, wCY, s, 0.62f, -0.78f, true);
         if (isDual) draw_sword_shape(b, cx - 18 * s, cy + 10 * s, s, 0.58f, -2.35f, true);
     } else {
         const bool twoH = (catId == "TwoHandSword");
         const bool thin = (catId.find("Rapier") != std::string::npos);
-        draw_sword_shape(b, cx, cy, s, twoH ? 1.22f : 0.96f, -0.78f, thin);
+        draw_sword_shape(b, wCX, wCY, s, twoH ? 1.22f : 0.96f, -0.78f, thin);
         if (isDual) draw_sword_shape(b, cx - 18 * s, cy + 10 * s, s, 0.90f, -2.35f, thin);
     }
 
     if (hasShield) {
-        const float sx = cx - 44 * s, sy = cy + 20 * s;
-        b.rect(sx - 24 * s + 3 * s, sy - 28 * s + 4 * s, 48 * s, 44 * s, 0x55000000);
-        b.rect(sx - 24 * s, sy - 28 * s, 48 * s, 40 * s, 0xFF1E3659);
-        b.tri(sx - 24 * s, sy + 12 * s, sx + 24 * s, sy + 12 * s, sx, sy + 36 * s, 0xFF152742);
-        b.frame(sx - 24 * s, sy - 28 * s, 48 * s, 40 * s, 3 * s, gold);
-        draw_disc(b, sx, sy - 4 * s, 9 * s, goldDark, 12);
-        draw_disc(b, sx, sy - 4 * s, 6 * s, gold, 12);
+        // Skyrim Nordic-style round banded shield placed cleanly on the left (no overlap with weapon)
+        const float sx = cx - 58.f * s, sy = cy + 6.f * s;
+        const float rOuter = 44.f * s, rRim = 38.f * s;
+        draw_disc(b, sx + 4.f * s, sy + 5.f * s, rOuter + 2.f * s, 0x66000000, 24);
+        draw_disc(b, sx, sy, rOuter, 0xFF5A6572, 24);
+        draw_disc(b, sx, sy, rOuter - 2.f * s, steel, 24);
+        draw_disc(b, sx, sy, rRim, woodDark, 24);
+        for (int p = -1; p <= 1; ++p)
+            b.rect(sx + (p * 18.f - 1.2f) * s, sy - rRim + 4.f * s, 2.4f * s, (rRim - 4.f * s) * 2.f, 0xFF311C0D);
+        b.rect(sx - rRim, sy - 4.f * s, rRim * 2.f, 8.f * s, 0xFF28476E);
+        b.rect(sx - 4.f * s, sy - rRim, 8.f * s, rRim * 2.f, 0xFF28476E);
+        for (int k = 0; k < 8; ++k) {
+            const float a = k * 0.785398f;
+            draw_disc(b, sx + std::cos(a) * (rOuter - 3.f * s), sy + std::sin(a) * (rOuter - 3.f * s), 2.3f * s, gold, 8);
+        }
+        draw_disc(b, sx, sy, 13.f * s, steelDark, 16);
+        draw_disc(b, sx, sy, 10.f * s, steel, 16);
+        draw_disc(b, sx - 2.f * s, sy - 2.f * s, 5.f * s, gold, 12);
     } else if (hasMagic) {
-        const float mx = cx - 46 * s, my = cy + 18 * s;
-        draw_disc(b, mx, my, 28 * s, 0x4468B4FF, 20);
-        draw_disc(b, mx, my, 17 * s, 0xFF60AEFF, 18);
-        draw_disc(b, mx - 3 * s, my - 3 * s, 7 * s, 0xFFFFFFFF, 12);
+        // Skyrim arcane rune & flame sigil placed cleanly on the left (no overlap with weapon)
+        const float mx = cx - 58.f * s, my = cy + 4.f * s;
+        draw_disc(b, mx, my, 46.f * s, 0x223DA5FF, 24);
+        draw_disc(b, mx, my, 32.f * s, 0x4460B8FF, 24);
+        draw_rot_rect(b, mx, my, 44.f * s, 44.f * s, 0.f, 0x4480D4FF);
+        draw_rot_rect(b, mx, my, 44.f * s, 44.f * s, 0.785398f, 0x55A8E4FF);
+        draw_rot_rect(b, mx, my, 36.f * s, 36.f * s, 0.f, 0xFF0E1D33);
+        draw_rot_rect(b, mx, my, 36.f * s, 36.f * s, 0.785398f, 0xFF0E1D33);
+        draw_disc(b, mx, my, 15.f * s, 0xFF4CA8FF, 18);
+        draw_disc(b, mx, my, 9.f * s, 0xFFC8EEFF, 14);
+        draw_disc(b, mx, my, 4.5f * s, 0xFFFFFFFF, 10);
+        draw_disc(b, mx - 24.f * s, my - 28.f * s, 3.2f * s, 0xFFD9BE7F, 8);
+        draw_disc(b, mx + 22.f * s, my - 24.f * s, 2.6f * s, 0xFF80D8FF, 8);
+        draw_disc(b, mx - 18.f * s, my + 26.f * s, 2.4f * s, 0xFF80D8FF, 8);
     }
 }
 

@@ -20,7 +20,9 @@ enum class QuickSwitchMode { Showcase = 0, QuickBar = 1, QuickWheel = 2 };
 
 struct Config {
     std::string           plugin = "AnimStanceLE.esp";
-    int                   hotkeyScan = 0;      // DirectInput scan code that toggles the menu, 0 = none (KHA-OS opens it)
+    int                   hotkeyScan = 0;      // encoded input: 1..255=DIK, 256+=Mouse, 0x1000+=Gamepad, 0=none (KHA-OS)
+    int                   hotkeyMod  = 0;      // optional modifier input for menu hotkey (0 = single input)
+    int                   hotkeyHold = 0;      // 0 = tap/click, 1 = hold 2 seconds
     int                   quickHotkeyScan = 62; // encoded input: 1..255=DIK, 256+=Mouse, 0x1000+=Gamepad, 0=disabled
     int                   quickHotkeyMod  = 0;  // optional modifier input (0 = single input)
     int                   quickHotkeyHold = 0;  // 0 = click/tap, 1 = hold 2 seconds
@@ -61,6 +63,8 @@ enum class OpKind { Remove, Add };
 struct Op { OpKind kind; uint32_t selectorLocal; };
 std::vector<Op> plan_switch(const Category& cat, int target, const std::vector<bool>& present);
 int detect_current(const Category& cat, const std::vector<bool>& present);
+// Returns mutually exclusive sibling category IDs in the same 1H weapon family (e.g. OneHandSword, DualSword, SwordShield, SwordMagic).
+std::vector<const char*> family_siblings(const std::string& catId);
 
 // ---- layout (design units are 1080p; everything scales with the screen height) ---------------------
 struct Rect {
