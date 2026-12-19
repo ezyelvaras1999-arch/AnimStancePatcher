@@ -307,6 +307,14 @@ public static class StanceRegistry
     /// <summary>
     /// Removes a fragment file from AnimStance.d and returns any "; patched:" relative paths it recorded.
     /// </summary>
+    public static bool IsBasePack(RegisteredStyle style)
+    {
+        if (style.PackNumber is >= 1 and <= 17) return true;
+        string src = style.SourceFile ?? string.Empty;
+        return src.Contains("er-moveset", StringComparison.OrdinalIgnoreCase)
+            || src.Contains("animatedarmoury", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static List<string> RemoveFragment(RegisteredStyle style)
     {
         var patched = new List<string>();
