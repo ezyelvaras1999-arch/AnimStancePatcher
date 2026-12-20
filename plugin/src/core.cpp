@@ -392,7 +392,7 @@ int detect_current(const Category& cat, const std::vector<bool>& present) {
     for (int i = 0; i < (int)cat.styles.size(); ++i)
         if (cat.styles[i].selectorLocal != 0 && i < (int)present.size() && present[i]) return i;
     for (int i = 0; i < (int)cat.styles.size(); ++i) if (cat.styles[i].selectorLocal == 0) return i;
-    return 0;
+    return -1;
 }
 
 Layout make_layout(float sw, float sh, int catCount, int styleCount, int sizeRows,

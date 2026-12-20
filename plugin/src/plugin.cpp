@@ -238,7 +238,7 @@ void enter_hud_edit() {
     if (eq < 0 || eq >= (int)g_cfg.categories.size()) eq = 0;
     g_quickCat = eq;
     const std::vector<int> cur = current_styles(s);
-    g_quickSel = (eq < (int)cur.size()) ? cur[eq] : 0;
+    g_quickSel = (eq < (int)cur.size() && cur[eq] >= 0) ? cur[eq] : 0;
     const int sc = (int)g_cfg.categories[eq].styles.size();
     const int vis = ui::quick_bar_visible_rows(sc);
     g_quickScroll = std::max(0, std::min(g_quickSel - vis + 1, std::max(0, sc - vis)));
@@ -289,7 +289,7 @@ void sync_nav_to_snapshot(const game::Snapshot& s) {
     const int eq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(s);
     if (g_open) {
         g_nav.cat = eq >= 0 ? eq : 0;
-        g_nav.style = g_nav.cat < (int)cur.size() ? cur[g_nav.cat] : 0;
+        g_nav.style = (g_nav.cat < (int)cur.size() && cur[g_nav.cat] >= 0) ? cur[g_nav.cat] : 0;
         const as::Layout lay = current_layout();
         const int vis = std::max(1, lay.styleVisible);
         g_nav.catScroll = std::max(0, std::min(g_nav.cat - vis + 1, std::max(0, (int)g_cfg.categories.size() - vis)));
@@ -302,7 +302,7 @@ void sync_nav_to_snapshot(const game::Snapshot& s) {
         g_quickCat = eq >= 0 ? eq : 0;
         if (g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) {
             const int sc = (int)g_cfg.categories[g_quickCat].styles.size();
-            g_quickSel = (g_quickCat < (int)cur.size()) ? cur[g_quickCat] : 0;
+            g_quickSel = (g_quickCat < (int)cur.size() && cur[g_quickCat] >= 0) ? cur[g_quickCat] : 0;
             const int vis = ui::quick_bar_visible_rows(sc);
             g_quickScroll = std::max(0, std::min(g_quickSel - vis + 1, std::max(0, sc - vis)));
             if (g_quickSel < g_quickScroll) g_quickScroll = g_quickSel;
@@ -321,7 +321,7 @@ void open_menu() {
     const std::vector<int> cur = current_styles(s);
     const int eq = equipped_category(s);
     g_nav.cat = eq >= 0 ? eq : 0;
-    g_nav.style = g_nav.cat < (int)cur.size() ? cur[g_nav.cat] : 0;
+    g_nav.style = (g_nav.cat < (int)cur.size() && cur[g_nav.cat] >= 0) ? cur[g_nav.cat] : 0;
     const as::Layout lay = current_layout();
     const int vis = std::max(1, lay.styleVisible);
     g_nav.catScroll = std::max(0, std::min(g_nav.cat - vis + 1, std::max(0, (int)g_cfg.categories.size() - vis)));
@@ -373,7 +373,7 @@ void trigger_quick() {
     int eq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(s);
     if (eq < 0 || eq >= (int)g_cfg.categories.size()) eq = 0;
     const std::vector<int> cur = current_styles(s);
-    const int curIdx = (eq < (int)cur.size()) ? cur[eq] : 0;
+    const int curIdx = (eq < (int)cur.size() && cur[eq] >= 0) ? cur[eq] : 0;
     const as::Category& cat = g_cfg.categories[eq];
 
     g_quickCat = eq;
@@ -619,48 +619,63 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
     if (head && g_cfgOk) {
         int guard = 0;
         const DWORD now = GetTickCount();
+        const bool sameMainKey = (g_cfg.hotkeyScan > 0 && g_cfg.quickHotkeyScan == g_cfg.hotkeyScan);
         for (const InputEvent* e = *head; e && game::readable(e, sizeof(ButtonEvent)) && guard < 64; e = e->next, ++guard) {
             if (e->type != kEvent_Button) continue;
             const ButtonEvent* b = (const ButtonEvent*)e;
-            const bool isMenuMod = g_cfg.hotkeyMod > 0 && matches_input_code(g_cfg.hotkeyMod, e->device, b->scan);
-            const bool isMenuMain = g_cfg.hotkeyScan > 0 && matches_input_code(g_cfg.hotkeyScan, e->device, b->scan);
-            if (isMenuMod) {
-                g_menuModHeld = (b->value != 0.f);
-                if (!g_menuModHeld) { g_menuHoldStartTick = 0; g_menuHoldTriggered = false; }
-            }
-            if (isMenuMain) {
-                const bool down = (b->value != 0.f);
-                if (!down) { g_menuMainHeld = false; g_menuHoldStartTick = 0; g_menuHoldTriggered = false; continue; }
-                const bool fresh = (b->duration == 0.f);
-                g_menuMainHeld = true;
-                const bool mComboOk = (g_cfg.hotkeyMod <= 0) || g_menuModHeld;
-                if (mComboOk) {
-                    if (g_cfg.hotkeyHold == 0) {
-                        if (fresh) toggle_menu();
-                    } else if (g_menuHoldStartTick == 0) {
-                        g_menuHoldStartTick = now;
-                        g_menuHoldTriggered = false;
-                    }
-                }
-                continue;
-            }
-            const bool isMod = g_cfg.quickHotkeyMod > 0 && matches_input_code(g_cfg.quickHotkeyMod, e->device, b->scan);
-            const bool isMain = g_cfg.quickHotkeyScan > 0 && matches_input_code(g_cfg.quickHotkeyScan, e->device, b->scan);
-            if (isMod) {
-                g_modHeld = (b->value != 0.f);
+            const bool down = (b->value != 0.f);
+            const bool fresh = (b->duration == 0.f);
+
+            // Track modifiers first so combo precedence is accurate on the same frame
+            const bool isQuickMod = g_cfg.quickHotkeyMod > 0 && matches_input_code(g_cfg.quickHotkeyMod, e->device, b->scan);
+            if (isQuickMod) {
+                g_modHeld = down;
                 if (!g_modHeld) { g_holdStartTick = 0; g_holdTriggered = false; }
             }
-            if (isMain) {
-                const bool down = (b->value != 0.f);
-                if (!down) { g_mainHeld = false; g_holdStartTick = 0; g_holdTriggered = false; continue; }
-                const bool fresh = (b->duration == 0.f);
-                g_mainHeld = true;
-                const bool comboOk = (g_cfg.quickHotkeyMod <= 0) || g_modHeld;
-                if (comboOk) {
-                    if (g_cfg.quickHotkeyHold == 0) {
-                        if (fresh) trigger_quick();
-                    } else {
-                        if (g_holdStartTick == 0) { g_holdStartTick = now; g_holdTriggered = false; }
+            const bool isMenuMod = g_cfg.hotkeyMod > 0 && matches_input_code(g_cfg.hotkeyMod, e->device, b->scan);
+            if (isMenuMod) {
+                g_menuModHeld = down;
+                if (!g_menuModHeld) { g_menuHoldStartTick = 0; g_menuHoldTriggered = false; }
+            }
+
+            const bool isQuickMain = g_cfg.quickHotkeyScan > 0 && matches_input_code(g_cfg.quickHotkeyScan, e->device, b->scan);
+            const bool isMenuMain = g_cfg.hotkeyScan > 0 && matches_input_code(g_cfg.hotkeyScan, e->device, b->scan);
+            const bool qComboOk = (g_cfg.quickHotkeyMod <= 0) || g_modHeld;
+            const bool mComboOk = (g_cfg.hotkeyMod <= 0) || g_menuModHeld;
+            const bool qModTakesPriority = isQuickMain && g_cfg.quickHotkeyMod > 0 && g_modHeld;
+
+            if (isQuickMain) {
+                if (!down) {
+                    const bool fireTapOnRelease = g_mainHeld && g_cfg.quickHotkeyHold == 0 && sameMainKey &&
+                                                  g_cfg.hotkeyHold != 0 && !g_menuHoldTriggered && qComboOk;
+                    g_mainHeld = false; g_holdStartTick = 0; g_holdTriggered = false;
+                    if (fireTapOnRelease) trigger_quick();
+                } else {
+                    g_mainHeld = true;
+                    if (qComboOk) {
+                        if (g_cfg.quickHotkeyHold == 0) {
+                            // If sharing a key with a Hold Menu Hotkey (and no quick modifier is pressed), defer Tap to release
+                            if (!(sameMainKey && g_cfg.hotkeyHold != 0 && !qModTakesPriority)) {
+                                if (fresh) trigger_quick();
+                            }
+                        } else if (g_holdStartTick == 0) {
+                            g_holdStartTick = now; g_holdTriggered = false;
+                        }
+                    }
+                }
+            }
+
+            if (isMenuMain && !qModTakesPriority) {
+                if (!down) {
+                    g_menuMainHeld = false; g_menuHoldStartTick = 0; g_menuHoldTriggered = false;
+                } else {
+                    g_menuMainHeld = true;
+                    if (mComboOk) {
+                        if (g_cfg.hotkeyHold == 0) {
+                            if (fresh) toggle_menu();
+                        } else if (g_menuHoldStartTick == 0) {
+                            g_menuHoldStartTick = now; g_menuHoldTriggered = false;
+                        }
                     }
                 }
             }
@@ -926,7 +941,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
         if (ep.valid && liveEq >= 0 && liveEq < (int)g_cfg.categories.size() && liveEq != g_quickCat) {
             g_quickCat = liveEq;
             const int sc = (int)g_cfg.categories[g_quickCat].styles.size();
-            g_quickSel = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;
+            g_quickSel = (g_quickCat < (int)m.current.size() && m.current[g_quickCat] >= 0) ? m.current[g_quickCat] : 0;
             const int vis = ui::quick_bar_visible_rows(sc);
             g_quickScroll = std::max(0, std::min(g_quickSel - vis + 1, std::max(0, sc - vis)));
             if (g_quickSel < g_quickScroll) g_quickScroll = g_quickSel;
