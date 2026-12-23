@@ -613,86 +613,127 @@ void compose_quick(Batch& b, Batch& bList, int width, int height, const QuickMod
 
         const int total = (int)qm.styles.size();
         const int vis = quick_bar_visible_rows(total);
-        const float stepH = 38.f * s * ts;
+        const float stepH = 40.f * s * ts;
         const float listH = std::max(180.f * s * ts, vis * stepH);
 
-        // Left: Box-free transparent header + 3D RunicWheel weapon render (or vector fallback)
+        // Left: Styled dark header card + 3D RunicWheel weapon render (or vector fallback)
         const float leftCX = (float)width * 0.30f + wx;
         const float titleY = (float)height * 0.16f + wy;
         auto shadow_text = [&](float x, float y, float px, DWORD col, const std::string& str, float maxW = 1e9f) {
-            b.text(x + 1.6f * s, y + 1.6f * s, px, 0xE0000000, str, maxW);
+            b.text(x + 1.5f * s, y + 1.5f * s, px, 0xE0000000, str, maxW);
             return b.text(x, y, px, col, str, maxW);
         };
 
-        const std::string wTitle = qm.weaponName.empty() ? qm.catLabel : qm.weaponName;
-        const float titlePx = 38.f * s * ts;
-        const float twTitle = std::min(500.f * s * ts, b.measure(wTitle, titlePx));
-        shadow_text(leftCX - twTitle * 0.5f, titleY - 6.f * s * ts, titlePx, 0xFFF7E9C6, wTitle, 500.f * s * ts);
+        const bool hasExactName = !qm.weaponName.empty() && qm.weaponName != qm.catLabel;
+        const std::string wTitle = hasExactName ? qm.weaponName : qm.catLabel;
+        const float titlePx = 34.f * s * ts;
+        const float twTitle = std::min(460.f * s * ts, b.measure(wTitle, titlePx));
+        const float cardW = std::max(260.f * s * ts, twTitle + 56.f * s * ts);
+        const float cardH = hasExactName ? (82.f * s * ts) : (58.f * s * ts);
+        const float cardX = leftCX - cardW * 0.5f, cardY = titleY - 12.f * s * ts;
+        b.rect(cardX + 3.f * s, cardY + 4.f * s, cardW, cardH, 0x66000000);
+        b.rect(cardX, cardY, cardW, cardH, 0xC80B1018);
+        b.frame(cardX, cardY, cardW, cardH, 1.5f * s, 0x884B5E78);
+        b.rect(cardX + 12.f * s, cardY, cardW - 24.f * s, 2.f * s, with_alpha(kGold, 0xD8));
+
+        shadow_text(leftCX - twTitle * 0.5f, titleY - 2.f * s * ts, titlePx, 0xFFF7E9C6, wTitle, 460.f * s * ts);
 
         // Ornamental gold underline with center diamond
-        const float lineW = std::max(140.f * s * ts, std::min(360.f * s * ts, twTitle + 28.f * s * ts));
-        const float lineY = titleY + 39.f * s * ts;
-        b.rect(leftCX - lineW * 0.5f, lineY, lineW, 1.8f * s, with_alpha(kGold, 0xC8));
-        draw_disc(b, leftCX, lineY + 0.9f * s, 4.2f * s, kGold, 4);
+        const float lineW = std::max(120.f * s * ts, std::min(cardW - 44.f * s * ts, twTitle + 24.f * s * ts));
+        const float lineY = titleY + 37.f * s * ts;
+        b.rect(leftCX - lineW * 0.5f, lineY, lineW, 1.5f * s, with_alpha(kGold, 0xC0));
+        draw_disc(b, leftCX, lineY + 0.75f * s, 3.8f * s, kGold, 4);
 
-        const float catPx = 15.f * s * ts;
-        const float clW = std::min(420.f * s * ts, b.measure(qm.catLabel, catPx));
-        shadow_text(leftCX - clW * 0.5f, lineY + 9.f * s * ts, catPx, kDim, qm.catLabel, 420.f * s * ts);
+        if (hasExactName) {
+            const float catPx = 14.5f * s * ts;
+            const float clW = std::min(420.f * s * ts, b.measure(qm.catLabel, catPx));
+            shadow_text(leftCX - clW * 0.5f, lineY + 8.f * s * ts, catPx, kBlue, qm.catLabel, 420.f * s * ts);
+        }
 
         if (!qm.previewTex) {
             const float weapCY = titleY + 86.f * s * ts + 145.f * s * ws;
             draw_weapon_render(b, leftCX, weapCY, s * 1.35f * ws, qm.catId);
         }
 
-        // Right: Box-free floating animation pack list (matches mockup)
-        const float listX = (float)width * 0.60f + lx;
+        // Right: Dark translucent framed pack list (high contrast & readability)
+        const float listX = (float)width * 0.58f + lx;
         const float listTop = ((float)height - listH) * 0.5f + ly;
-        const float maxRowW = 460.f * s * ts;
+        const float panelPadX = 20.f * s * ts, panelPadTop = 44.f * s * ts, panelPadBot = 46.f * s * ts;
+        const float rowAreaW = 468.f * s * ts;
+        const float panelX = listX - panelPadX, panelY = listTop - panelPadTop;
+        const float panelW = rowAreaW + panelPadX * 2.f + (total > vis ? 14.f * s * ts : 0.f);
+        const float panelH = listH + panelPadTop + panelPadBot;
         const int scroll = std::max(0, std::min(qm.scroll, std::max(0, total - vis)));
+
+        // Outer shadow + main dark translucent panel
+        b.rect(panelX + 4.f * s, panelY + 5.f * s, panelW, panelH, 0x70000000);
+        b.rect(panelX, panelY, panelW, panelH, 0xD40B1018);
+        b.frame(panelX, panelY, panelW, panelH, 1.5f * s, 0x99425570);
+        b.rect(panelX + 1.f * s, panelY, panelW - 2.f * s, 2.5f * s, with_alpha(kGold, 0xD8));
+
+        // Panel header label
+        char hdrBuf[64];
+        std::snprintf(hdrBuf, sizeof hdrBuf, "ANIMATION PACKS  (%d)", total);
+        b.text(panelX + 18.f * s * ts, panelY + 12.f * s * ts, 13.f * s * ts, kGold, hdrBuf, panelW - 36.f * s * ts);
+        b.rect(panelX + 16.f * s * ts, panelY + 34.f * s * ts, panelW - 32.f * s * ts, 1.f * s, 0x664A5E7A);
 
         // Scroll Up indicator
         if (scroll > 0) {
-            const float ux = listX + 68.f * s * ts, uy = listTop - 28.f * s * ts;
-            b.tri(ux, uy + 8.f * s * ts, ux + 5.f * s * ts, uy, ux + 10.f * s * ts, uy + 8.f * s * ts, kDim);
-            shadow_text(ux + 16.f * s * ts, uy - 2.f * s * ts, 13.f * s * ts, kDim, "Scroll Up");
+            const float ux = panelX + panelW - 92.f * s * ts, uy = panelY + 14.f * s * ts;
+            b.tri(ux, uy + 7.f * s * ts, ux + 4.5f * s * ts, uy, ux + 9.f * s * ts, uy + 7.f * s * ts, kGold);
+            b.text(ux + 13.f * s * ts, uy - 1.f * s * ts, 11.5f * s * ts, kDim, "Scroll Up");
         }
 
-        const float itemPx = 20.f * s * ts;
+        const float itemPx = 19.f * s * ts;
+        const float rowH = stepH - 4.f * s * ts;
         for (int i = 0; i < vis && scroll + i < total; ++i) {
             const int idx = scroll + i;
             const float ry = listTop + i * stepH;
             const bool sel = (idx == qm.selectedIndex), act = (idx == qm.activeStyle);
-            const int dist = std::abs(idx - qm.selectedIndex);
-
+            const DWORD rowBg = sel ? 0xE61F324B : (act ? 0xB8162B24 : (i % 2 == 0 ? 0x70151C26 : 0x50111720));
+            b.rect(listX - 6.f * s * ts, ry, rowAreaW + 6.f * s * ts, rowH, rowBg);
             if (sel) {
-                // Gold diamond pointer on the left of selected item
-                const float dx = listX - 18.f * s * ts, dy = ry + 11.f * s * ts, r = 7.f * s * ts;
+                b.frame(listX - 6.f * s * ts, ry, rowAreaW + 6.f * s * ts, rowH, 1.5f * s, kGold);
+                const float dx = listX + 6.f * s * ts, dy = ry + rowH * 0.5f, r = 5.5f * s * ts;
                 b.tri(dx, dy - r, dx + r, dy, dx, dy + r, kGold);
                 b.tri(dx, dy - r, dx - r, dy, dx, dy + r, kGold);
-                b.tri(dx - 2 * s, dy, dx + r + 4 * s, dy, dx, dy + r * 0.55f, 0xFF8A6B2F);
+            } else if (act) {
+                b.rect(listX - 6.f * s * ts, ry + 3.f * s * ts, 3.f * s, rowH - 6.f * s * ts, kGreen);
             }
 
-            DWORD col = sel ? kGold : (act ? kGreen : with_alpha(kText, dist <= 2 ? 0xE6 : (dist <= 4 ? 0xB8 : 0x88)));
+            const float textX = listX + (sel ? 20.f : 12.f) * s * ts;
+            const float tagW = act ? 66.f * s * ts : 0.f;
+            const float maxNmW = rowAreaW - (sel ? 28.f : 20.f) * s * ts - tagW;
+            DWORD col = sel ? 0xFFFCEBC0 : (act ? 0xFFB8F0BE : 0xFFEDE7D8);
             const std::string& nm = qm.styles[idx].name;
-            bList.text(listX + 1.5f * s, ry + 1.5f * s, itemPx, 0xE0000000, nm, maxRowW);
-            const float drawnW = bList.text(listX, ry, itemPx, col, nm, maxRowW);
+            bList.text(textX + 1.2f * s, ry + (rowH - itemPx) * 0.5f + 1.2f * s, itemPx, 0xD0000000, nm, maxNmW);
+            bList.text(textX, ry + (rowH - itemPx) * 0.5f, itemPx, col, nm, maxNmW);
             if (act) {
-                bList.text(listX + drawnW + 11.f * s * ts, ry + 4.f * s * ts, 12.f * s * ts, 0xE0000000, "(Active)");
-                bList.text(listX + drawnW + 10.f * s * ts, ry + 3.f * s * ts, 12.f * s * ts, kGreen, "(Active)");
+                const float bx = listX + rowAreaW - 58.f * s * ts, by = ry + (rowH - 18.f * s * ts) * 0.5f;
+                b.rect(bx, by, 54.f * s * ts, 18.f * s * ts, 0xCC1E4A2E);
+                b.frame(bx, by, 54.f * s * ts, 18.f * s * ts, 1.f * s, kGreen);
+                bList.text(bx + 7.f * s * ts, by + 2.5f * s * ts, 11.f * s * ts, 0xFFC8FFD0, "ACTIVE");
             }
         }
 
-        // Scroll Down indicator
-        if (scroll + vis < total) {
-            const float dx = listX + 68.f * s * ts, dy = listTop + vis * stepH + 6.f * s * ts;
-            b.tri(dx, dy, dx + 10.f * s * ts, dy, dx + 5.f * s * ts, dy + 8.f * s * ts, kDim);
-            shadow_text(dx + 16.f * s * ts, dy - 3.f * s * ts, 13.f * s * ts, kDim, "Scroll Down");
+        // Slim scrollbar when list exceeds visible rows
+        if (total > vis && vis > 0) {
+            const float sbX = listX + rowAreaW + 6.f * s * ts, sbW = 5.5f * s * ts, sbH = listH - 4.f * s * ts;
+            b.rect(sbX, listTop, sbW, sbH, 0x70212B3A);
+            const float thumbH = std::max(22.f * s * ts, sbH * ((float)vis / (float)total));
+            const float thumbY = listTop + (sbH - thumbH) * ((float)scroll / (float)std::max(1, total - vis));
+            b.rect(sbX + 0.5f * s, thumbY, sbW - 1.f * s, thumbH, with_alpha(kGold, 0xD8));
         }
 
-        // Bottom inline key hints (no box)
-        const float hintY = listTop + vis * stepH + 34.f * s * ts;
-        shadow_text(listX - 24.f * s * ts, hintY, 13.f * s * ts, kDim,
-                    "[E] Equip    [W/S] Navigate    [Esc] Close", 520.f * s * ts);
+        // Bottom control hint bar (Keyboard + Gamepad)
+        b.rect(panelX + 16.f * s * ts, panelY + panelH - 36.f * s * ts, panelW - 32.f * s * ts, 1.f * s, 0x664A5E7A);
+        const float hintY = panelY + panelH - 27.f * s * ts;
+        b.text(panelX + 18.f * s * ts, hintY, 12.f * s * ts, kDim,
+               "[E/A] Equip   [W/S/Wheel/D-Pad] Nav   [R/X] Native   [Esc/Tab/B] Close", panelW - 36.f * s * ts);
+        if (scroll + vis < total) {
+            const float dx = panelX + panelW - 26.f * s * ts, dy = panelY + panelH - 24.f * s * ts;
+            b.tri(dx, dy, dx + 9.f * s * ts, dy, dx + 4.5f * s * ts, dy + 7.f * s * ts, kGold);
+        }
     }
 
     if (qm.kind == QuickOverlayKind::QuickBar) {
@@ -848,13 +889,13 @@ int showcase_hit_test(int width, int height, int totalStyles, int scroll, float 
     const float s = ui_scale(height);
     const float ts = std::max(0.6f, std::min(1.8f, (float)textScale / 100.f));
     const int vis = quick_bar_visible_rows(totalStyles);
-    const float stepH = 38.f * s * ts;
+    const float stepH = 40.f * s * ts;
     const float listH = std::max(180.f * s * ts, vis * stepH);
-    const float listX = (float)width * 0.60f + (float)listOffX * s;
+    const float listX = (float)width * 0.58f + (float)listOffX * s;
     const float listTop = ((float)height - listH) * 0.5f + (float)listOffY * s;
-    const float rowW = 460.f * s * ts;
+    const float rowW = 468.f * s * ts;
     for (int i = 0; i < vis && scroll + i < totalStyles; ++i) {
-        const as::Rect r = { listX - 24.f * s * ts, listTop + i * stepH, rowW + 24.f * s * ts, stepH };
+        const as::Rect r = { listX - 6.f * s * ts, listTop + i * stepH, rowW + 6.f * s * ts, stepH };
         if (r.contains(px, py)) return scroll + i;
     }
     return -1;

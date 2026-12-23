@@ -59,16 +59,18 @@ as::WeaponKeywordKind read_weapon_keyword(void* weap) {
     for (unsigned off = 0x78; off <= 0xB8; off += 4) {
         void** kwArr = *(void***)((uint8_t*)weap + off);
         uint32_t count = *(uint32_t*)((uint8_t*)weap + off + 4);
-        if (!kwArr || count == 0 || count > 32) continue;
+        if (!kwArr || (uintptr_t)kwArr < 0x10000 || ((uintptr_t)kwArr & 3) != 0 || count == 0 || count > 32) continue;
         if (!readable(kwArr, count * 4)) continue;
         void* first = kwArr[0];
-        if (!first || !readable(first, 0x1C) || *((uint8_t*)first + 0x12) != 0x04) continue; // 0x04 = BGSKeyword
+        if (!first || (uintptr_t)first < 0x10000 || ((uintptr_t)first & 3) != 0 ||
+            !readable(first, 0x1C) || *((uint8_t*)first + 0x12) != 0x04) continue; // 0x04 = BGSKeyword
         as::WeaponKeywordKind best = as::WeaponKeywordKind::None;
         for (uint32_t i = 0; i < count; ++i) {
             void* kw = kwArr[i];
-            if (!kw || !readable(kw, 0x1C) || *((uint8_t*)kw + 0x12) != 0x04) continue;
+            if (!kw || (uintptr_t)kw < 0x10000 || ((uintptr_t)kw & 3) != 0 ||
+                !readable(kw, 0x1C) || *((uint8_t*)kw + 0x12) != 0x04) continue;
             const char* name = *(const char**)((uint8_t*)kw + 0x14); // BGSKeyword::keyword (BSFixedString)
-            if (!name || !readable(name, 4)) continue;
+            if (!name || (uintptr_t)name < 0x10000 || !readable(name, 4)) continue;
             as::WeaponKeywordKind k = as::keyword_from_name(name);
             if (k != as::WeaponKeywordKind::None) {
                 // Prefer specific AA / Warhammer keywords over generic Battleaxe
@@ -83,9 +85,9 @@ as::WeaponKeywordKind read_weapon_keyword(void* weap) {
 }
 
 std::string read_form_name(void* form) {
-    if (!form || !readable(form, 0x20)) return "";
-    const char* s = *(const char**)((uint8_t*)form + 0x18); // TESFullName::name (BSFixedString)
-    if (!s || !readable(s, 2)) return "";
+    if (!form || (uintptr_t)form < 0x10000 || ((uintptr_t)form & 3) != 0 || !readable(form, 0x28)) return "";
+    const char* s = *(const char**)((uint8_t*)form + 0x24); // TESFullName::name (BSFixedString) on TESBoundObject subclasses
+    if (!s || (uintptr_t)s < 0x10000 || !readable(s, 2)) return "";
     std::string out;
     for (int i = 0; i < 64 && readable(s + i, 1) && s[i] != 0; ++i) {
         unsigned char c = (unsigned char)s[i];
@@ -105,7 +107,7 @@ void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
     outWeaponFormId = 0;
     outWeaponName.clear();
     void* process = *(void**)((uint8_t*)p + 0x88);                      // Actor::processManager
-    if (!readable(process, 0x70)) return;
+    if (!process || (uintptr_t)process < 0x10000 || ((uintptr_t)process & 3) != 0 || !readable(process, 0x70)) return;
 
     void* right = *(void**)((uint8_t*)process + 0x6C);                   // equippedObject[right]
     if (!right) {
@@ -218,8 +220,10 @@ void do_switch(int cat, int style) {
     if (!p) { fail("player not available or natives not verified"); return; }
     std::vector<bool> present(c.styles.size(), false);
     for (size_t i = 0; i < c.styles.size(); ++i) if (c.styles[i].selectorLocal) present[i] = has_spell(p, spell_for(c.styles[i].selectorLocal));
+    if (style < -1 || style >= (int)c.styles.size()) return;
     const std::vector<as::Op> ops = as::plan_switch(c, style, present);
-    aslog("switch %s -> '%s': %d operation(s)", c.id.c_str(), c.styles[style].name.c_str(), (int)ops.size());
+    const char* targetName = (style == -1) ? "(Default / Native)" : c.styles[style].name.c_str();
+    aslog("switch %s -> '%s': %d operation(s)", c.id.c_str(), targetName, (int)ops.size());
     // Remove conflicting selector spells from sibling categories in the same 1H family
     // so a 1H pack (e.g. OneHandSword) never overrides SwordShield / SwordMagic / DualSword in OAR/DAR.
     const auto siblings = as::family_siblings(c.id);

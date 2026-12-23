@@ -68,8 +68,22 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
             continue;
         }
         size_t eq = line.find('=');
-        if (eq == std::string::npos) { warn(lineNo, "no '='"); continue; }
+        if (eq == std::string::npos) {
+            if (iequals(section, "SpecificWeapons") && general && !line.empty()) {
+                uint32_t v = 0;
+                if (parse_uint(line, v) && v) general->specificWeaponForms.push_back(v);
+                else general->specificWeaponNames.push_back(line);
+                continue;
+            }
+            warn(lineNo, "no '='"); continue;
+        }
         std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
+        if (iequals(section, "SpecificWeapons")) {
+            if (!general) continue;
+            if (iequals(key, "Name") && !val.empty()) general->specificWeaponNames.push_back(val);
+            else if (iequals(key, "FormID")) { uint32_t v; if (parse_uint(val, v) && v) general->specificWeaponForms.push_back(v); }
+            continue;
+        }
         if (iequals(section, "General")) {
             if (!general) continue;
             if (iequals(key, "Plugin")) { if (!val.empty()) general->plugin = val; }
@@ -353,6 +367,13 @@ const char* category_for_equipped(int t, LeftHandKind leftKind, WeaponKeywordKin
 
 std::vector<Op> plan_switch(const Category& cat, int target, const std::vector<bool>& present) {
     std::vector<Op> ops;
+    if (target == -1) {
+        for (int i = 0; i < (int)cat.styles.size(); ++i) {
+            if (cat.styles[i].selectorLocal == 0) continue;
+            if (i < (int)present.size() && present[i]) ops.push_back(Op{ OpKind::Remove, cat.styles[i].selectorLocal });
+        }
+        return ops;
+    }
     if (target < 0 || target >= (int)cat.styles.size()) return ops;
     for (int i = 0; i < (int)cat.styles.size(); ++i) {
         if (i == target || cat.styles[i].selectorLocal == 0) continue;
@@ -564,23 +585,25 @@ bool key_from_dik(uint32_t scan, Key& out) {
     }
 }
 bool key_from_pad(uint32_t m, Key& out) {
-    switch (m) {
-        case 0x0001: out = Key::Up; return true;
-        case 0x0002: out = Key::Down; return true;
-        case 0x0004: out = Key::Left; return true;
-        case 0x0008: out = Key::Right; return true;
-        case 0x0100: out = Key::Left; return true;    // LB
-        case 0x0200: out = Key::Right; return true;   // RB
-        case 0x1000: out = Key::Enter; return true;   // A
-        case 0x2000: out = Key::Escape; return true;  // B
-        default: return false;
-    }
+    if (m & 0x0001) { out = Key::Up; return true; }     // D-Pad Up
+    if (m & 0x0002) { out = Key::Down; return true; }   // D-Pad Down
+    if (m & 0x0004) { out = Key::Left; return true; }   // D-Pad Left
+    if (m & 0x0008) { out = Key::Right; return true; }  // D-Pad Right
+    if (m & 0x0100) { out = Key::Left; return true; }   // LB
+    if (m & 0x0200) { out = Key::Right; return true; }  // RB
+    if (m & 0x1000) { out = Key::Enter; return true; }  // A
+    if (m & 0x2000) { out = Key::Escape; return true; } // B
+    if (m & 0x0020) { out = Key::Escape; return true; } // Back / Select
+    return false;
 }
 bool quick_key_from_dik(uint32_t scan, Key& out) {
     if (key_from_dik(scan, out)) return true;
     switch (scan) {
+        case 15: out = Key::Escape; return true; // Tab = Back / Close
         case 17: out = Key::Up; return true;     // W
         case 31: out = Key::Down; return true;   // S
+        case 30: out = Key::Left; return true;   // A
+        case 32: out = Key::Right; return true;  // D
         case 18: out = Key::Enter; return true;  // E
         case 57: out = Key::Enter; return true;  // Space
         default: return false;
@@ -588,7 +611,7 @@ bool quick_key_from_dik(uint32_t scan, Key& out) {
 }
 bool quick_key_from_pad(uint32_t m, Key& out) {
     if (key_from_pad(m, out)) return true;
-    if (m == 0x0010) { out = Key::Enter; return true; } // START
+    if (m & 0x0010) { out = Key::Enter; return true; } // START
     return false;
 }
 

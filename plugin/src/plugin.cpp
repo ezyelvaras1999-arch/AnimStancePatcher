@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
+#include <map>
+#include <set>
 #include <string>
 
 #define KHAOS_ABI extern "C" __declspec(dllexport)
@@ -62,6 +64,15 @@ ui::StatusKind   g_statusKind = ui::StatusKind::Info;
 DWORD            g_verifyAt = 0;
 uint32_t         g_seenResult = 0;
 int              g_drawFailStreak = 0;
+std::map<int, int> g_suspendedStyles;                // cat -> saved style index while specific weapon is equipped
+bool               g_isSpecificEquipped = false;
+uint32_t           g_lastSpecificForm = 0;
+int                g_lastSpecificCat = -1;
+std::set<int>      g_nativeOverrideCats;             // categories explicitly set to Default/Native via R/X
+std::set<int>      g_autoAppliedCats;                // categories already auto-initialized this load
+DWORD              g_lastEquipCheckTick = 0;
+uint32_t           g_lastSeenFormId = 0;
+int                g_lastSeenCat = -1;
 
 struct UiLock { UiLock() { EnterCriticalSection(&g_uiCs); } ~UiLock() { LeaveCriticalSection(&g_uiCs); } };
 
@@ -353,8 +364,30 @@ void close_menu() {
 }
 void toggle_menu() { if (g_open) close_menu(); else open_menu(); }
 
+bool is_specific_weapon(uint32_t formId, const std::string& weaponName) {
+    if (formId != 0) {
+        const uint32_t local = formId & 0x00FFFFFFu;
+        for (uint32_t f : g_cfg.specificWeaponForms)
+            if (f == formId || f == local) return true;
+    }
+    if (!weaponName.empty()) {
+        for (const std::string& n : g_cfg.specificWeaponNames)
+            if (_stricmp(n.c_str(), weaponName.c_str()) == 0) return true;
+    }
+    return false;
+}
+
 void choose(int cat, int style) {
     if (cat < 0 || cat >= (int)g_cfg.categories.size()) return;
+    if (style == -1) {
+        g_nativeOverrideCats.insert(cat);
+        game::request_switch(cat, -1);
+        set_status("Default / Native animation active", ui::StatusKind::Info);
+        g_verifyAt = GetTickCount() + 450; if (!g_verifyAt) g_verifyAt = 1;
+        return;
+    }
+    g_nativeOverrideCats.erase(cat);
+    g_autoAppliedCats.insert(cat);
     const as::Category& c = g_cfg.categories[cat];
     if (style < 0 || style >= (int)c.styles.size()) return;
     game::request_switch(cat, style);
@@ -576,7 +609,7 @@ void handle_event(const InputEvent* e) {
     if (e->device == kDevice_Mouse) {
         if (b->scan == 264 || b->scan == 265) {
             const DWORD now = GetTickCount();
-            if (now - g_lastWheelTick >= 15) {
+            if (now - g_lastWheelTick >= 30) {
                 g_lastWheelTick = now;
                 const int step = (b->scan == 264) ? -1 : 1;
                 UiLock l;
@@ -597,6 +630,13 @@ void handle_event(const InputEvent* e) {
         close_quick(true);
         return;
     }
+    if (g_quickOpen && ((e->device == kDevice_Keyboard && b->scan == 19) ||
+                        (e->device == kDevice_Gamepad && (b->scan & 0x4000)))) {
+        UiLock l;
+        choose(g_quickCat, -1);
+        close_quick(true);
+        return;
+    }
     as::Key k;
     const bool mapped = g_quickOpen
         ? (e->device == kDevice_Keyboard ? as::quick_key_from_dik(b->scan, k) : as::quick_key_from_pad(b->scan, k))
@@ -604,6 +644,60 @@ void handle_event(const InputEvent* e) {
     if (mapped) {
         if (g_open) on_key(k);
         else if (g_quickOpen) on_quick_key(k);
+    }
+}
+
+void tick_equipped_stance(const game::EquippedPeek& ep, const game::Snapshot& snap) {
+    if (!g_cfgOk || !snap.nativesOk || !snap.pluginLoaded) return;
+    UiLock l;
+    const int liveEq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(snap);
+    const uint32_t curFormId = ep.valid ? ep.weaponFormId : snap.weaponFormId;
+    const std::string curWpnName = ep.valid ? ep.weaponName : snap.weaponName;
+    if (liveEq < 0 || liveEq >= (int)g_cfg.categories.size()) return;
+
+    const bool isSpec = is_specific_weapon(curFormId, curWpnName);
+    const std::vector<int> curSt = current_styles(snap);
+    const int activeIdx = (liveEq < (int)curSt.size()) ? curSt[liveEq] : -1;
+
+    if (isSpec) {
+        if (!g_isSpecificEquipped || g_lastSpecificForm != curFormId) {
+            if (activeIdx >= 0) {
+                g_suspendedStyles[liveEq] = activeIdx;
+                game::request_switch(liveEq, -1);
+                aslog("specific weapon '%s' (%08X) detected: yielding %s stance", curWpnName.c_str(), curFormId, g_cfg.categories[liveEq].id.c_str());
+            }
+            g_isSpecificEquipped = true;
+            g_lastSpecificForm = curFormId;
+            g_lastSpecificCat = liveEq;
+        }
+        return;
+    }
+
+    if (g_isSpecificEquipped) {
+        g_isSpecificEquipped = false;
+        g_lastSpecificForm = 0;
+        if (g_lastSpecificCat >= 0) {
+            auto it = g_suspendedStyles.find(g_lastSpecificCat);
+            if (it != g_suspendedStyles.end() && it->second >= 0) {
+                game::request_switch(g_lastSpecificCat, it->second);
+                aslog("standard weapon equipped: restoring %s style %d", g_cfg.categories[g_lastSpecificCat].id.c_str(), it->second);
+            }
+            g_suspendedStyles.erase(g_lastSpecificCat);
+            g_lastSpecificCat = -1;
+        }
+        return;
+    }
+
+    // Prevent T-pose on first equip of a weapon class: if no selector spell is active (detected -1)
+    // and the user hasn't explicitly selected Default/Native, automatically apply style 0 once.
+    if (activeIdx == -1 &&
+        !g_cfg.categories[liveEq].styles.empty() &&
+        g_nativeOverrideCats.find(liveEq) == g_nativeOverrideCats.end() &&
+        g_autoAppliedCats.find(liveEq) == g_autoAppliedCats.end()) {
+        g_autoAppliedCats.insert(liveEq);
+        game::request_switch(liveEq, 0);
+        aslog("auto-init %s -> '%s' (avoiding T-pose on first equip)",
+              g_cfg.categories[liveEq].id.c_str(), g_cfg.categories[liveEq].styles[0].name.c_str());
     }
 }
 
@@ -689,6 +783,23 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
             g_menuHoldStartTick != 0 && !g_menuHoldTriggered && (now - g_menuHoldStartTick) >= 2000) {
             g_menuHoldTriggered = true;
             toggle_menu();
+        }
+    }
+    if (g_cfgOk) {
+        const DWORD nowTick = GetTickCount();
+        if (nowTick - g_lastEquipCheckTick >= 200) {
+            g_lastEquipCheckTick = nowTick;
+            const game::EquippedPeek ep = game::peek_equipped();
+            if (ep.valid) {
+                const int liveEq = equipped_category_from_peek(ep);
+                if (ep.weaponFormId != g_lastSeenFormId || liveEq != g_lastSeenCat) {
+                    g_lastSeenFormId = ep.weaponFormId;
+                    g_lastSeenCat = liveEq;
+                    game::request_refresh();
+                }
+                const game::Snapshot snap = game::snapshot();
+                tick_equipped_stance(ep, snap);
+            }
         }
     }
     g_previous(self, head);
@@ -804,9 +915,28 @@ void on_message(SKSEMessage* m) {
         case kMsg_PostLoadGame:
             aslog("PostLoadGame: load %s", m->data ? "succeeded" : "FAILED");
             close_quick(false);
+            g_autoAppliedCats.clear();
+            g_nativeOverrideCats.clear();
+            g_suspendedStyles.clear();
+            g_isSpecificEquipped = false;
+            g_lastSpecificForm = 0;
+            g_lastSpecificCat = -1;
+            g_lastSeenFormId = 0;
+            g_lastSeenCat = -1;
             if (m->data) game::request_refresh();
             break;
-        case kMsg_NewGame: close_quick(false); game::request_refresh(); break;
+        case kMsg_NewGame:
+            close_quick(false);
+            g_autoAppliedCats.clear();
+            g_nativeOverrideCats.clear();
+            g_suspendedStyles.clear();
+            g_isSpecificEquipped = false;
+            g_lastSpecificForm = 0;
+            g_lastSpecificCat = -1;
+            g_lastSeenFormId = 0;
+            g_lastSeenCat = -1;
+            game::request_refresh();
+            break;
         default: break;
     }
 }
@@ -893,6 +1023,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
     }
     const game::EquippedPeek ep = game::peek_equipped();
     const int liveEq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(snap);
+    tick_equipped_stance(ep, snap);
     ui::Model m;
     m.cfg = &g_cfg; m.nav = g_nav; m.hover = g_hover;
     m.equippedCat = liveEq;
@@ -989,7 +1120,7 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
     if (hwnd && GetClientRect((HWND)hwnd, &rc) && rc.right > 0 && rc.bottom > 0 && g_w > 0) { sx = (float)g_w / rc.right; sy = (float)g_h / rc.bottom; }
     if (msg == 0x020A /*WM_MOUSEWHEEL*/ && g_w > 0) {
         const DWORD now = GetTickCount();
-        if (now - g_lastWheelTick >= 15) {
+        if (now - g_lastWheelTick >= 30) {
             g_lastWheelTick = now;
             const int delta = (int16_t)((wp >> 16) & 0xFFFF);
             const int step = delta > 0 ? -1 : 1;
@@ -1001,7 +1132,10 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                         g_quickSel = (g_quickSel + step + n) % n;
                     } else {
                         const int vis = ui::quick_bar_visible_rows(n);
-                        g_quickScroll = std::max(0, std::min(std::max(0, n - vis), g_quickScroll + step));
+                        g_quickSel = (g_quickSel + step + n) % n;
+                        if (g_quickSel < g_quickScroll) g_quickScroll = g_quickSel;
+                        if (g_quickSel >= g_quickScroll + vis) g_quickScroll = g_quickSel - vis + 1;
+                        g_quickScroll = std::max(0, std::min(std::max(0, n - vis), g_quickScroll));
                     }
                 }
             }
