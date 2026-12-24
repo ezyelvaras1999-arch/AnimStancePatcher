@@ -35,7 +35,8 @@ struct Config {
     int                   quickListOffX = 0;      // -500..500 (design px)
     int                   quickListOffY = 0;      // -500..500 (design px)
     struct SpecificWeaponRef { std::string plugin; uint32_t localFormId = 0; };
-    std::vector<SpecificWeaponRef> specificWeaponRefs; // zero-slot Plugin|0xLocalFormID
+    std::vector<std::string>       specificWeaponPlugins; // zero-slot whole ESP (Plugin=Mod.esp)
+    std::vector<SpecificWeaponRef> specificWeaponRefs;    // zero-slot Plugin|0xLocalFormID
     std::vector<std::string>       specificWeaponNames; // zero-slot native weapon names
     std::vector<uint32_t>          specificWeaponForms; // optional local/full FormIDs
     std::vector<Category> categories;

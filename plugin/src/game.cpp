@@ -270,16 +270,18 @@ void push_task(int kind, int cat, int style, bool verify) {
 
 } // namespace
 
+int find_plugin_index(const std::string& pluginName) {
+    if (pluginName.empty()) return -1;
+    auto it = g_modIndices.find(pluginName);
+    if (it != g_modIndices.end()) return it->second;
+    int idx = find_mod_index(pluginName.c_str());
+    g_modIndices[pluginName] = idx;
+    return idx;
+}
+
 uint32_t resolve_plugin_form(const std::string& pluginName, uint32_t localFormId) {
     if (pluginName.empty() || !localFormId) return 0;
-    auto it = g_modIndices.find(pluginName);
-    int idx = -1;
-    if (it != g_modIndices.end()) {
-        idx = it->second;
-    } else {
-        idx = find_mod_index(pluginName.c_str());
-        g_modIndices[pluginName] = idx;
-    }
+    const int idx = find_plugin_index(pluginName);
     if (idx < 0 || idx > 0xFE) return 0;
     return ((uint32_t)idx << 24) | (localFormId & 0x00FFFFFFu);
 }

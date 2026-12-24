@@ -203,6 +203,93 @@ public static class StanceRegistry
     /// <summary>
     /// Writes a fragment file into &lt;outputDataRoot&gt;/SKSE/Plugins/AnimStance.d/ so the KHA-OS menu loads it.
     /// </summary>
+    public record SpecificWeaponsRules(List<string> Plugins, List<string> WeaponRefs, List<string> Names);
+
+    public static SpecificWeaponsRules ReadSpecificWeaponsFragment(string outputDataRoot)
+    {
+        var plugins = new List<string>();
+        var refs = new List<string>();
+        var names = new List<string>();
+        if (string.IsNullOrWhiteSpace(outputDataRoot))
+            return new SpecificWeaponsRules(plugins, refs, names);
+
+        string fullPath = Path.Combine(Path.GetFullPath(outputDataRoot), "SKSE", "Plugins", "AnimStance.d", "specific_weapons.ini");
+        if (!File.Exists(fullPath))
+            return new SpecificWeaponsRules(plugins, refs, names);
+
+        foreach (string raw in File.ReadAllLines(fullPath, Encoding.UTF8))
+        {
+            string line = raw.Trim();
+            if (string.IsNullOrEmpty(line) || line.StartsWith(";") || line.StartsWith("#") || line.StartsWith("[")) continue;
+            int eq = line.IndexOf('=');
+            if (eq > 0)
+            {
+                string k = line.Substring(0, eq).Trim();
+                string v = line.Substring(eq + 1).Trim();
+                if (string.IsNullOrEmpty(v)) continue;
+                if (k.Equals("Plugin", StringComparison.OrdinalIgnoreCase)) plugins.Add(v);
+                else if (k.Equals("Name", StringComparison.OrdinalIgnoreCase)) names.Add(v);
+                else refs.Add(v);
+            }
+            else
+            {
+                if (line.Contains('|')) refs.Add(line);
+                else if (line.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ||
+                         line.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
+                         line.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) plugins.Add(line);
+                else names.Add(line);
+            }
+        }
+        return new SpecificWeaponsRules(plugins, refs, names);
+    }
+
+    public static string SaveSpecificWeaponsFragment(
+        string outputDataRoot,
+        IEnumerable<string> plugins,
+        IEnumerable<string> weaponRefs,
+        IEnumerable<string>? weaponNames = null)
+    {
+        string fragDir = Path.Combine(Path.GetFullPath(outputDataRoot), "SKSE", "Plugins", "AnimStance.d");
+        Directory.CreateDirectory(fragDir);
+        string fullPath = Path.Combine(fragDir, "specific_weapons.ini");
+
+        var pSet = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rSet = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nSet = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in plugins) { var s = (p ?? "").Trim(); if (!string.IsNullOrEmpty(s)) pSet.Add(s); }
+        foreach (var r in weaponRefs) { var s = (r ?? "").Trim(); if (!string.IsNullOrEmpty(s)) rSet.Add(s); }
+        if (weaponNames != null)
+            foreach (var n in weaponNames) { var s = (n ?? "").Trim(); if (!string.IsNullOrEmpty(s)) nSet.Add(s); }
+
+        var lines = new List<string>
+        {
+            "; AnimStance specific weapon auto-registry (zero ESP slots used).",
+            "[SpecificWeapons]"
+        };
+        foreach (string p in pSet) lines.Add($"Plugin={p}");
+        foreach (string r in rSet) lines.Add($"Weapon={r}");
+        foreach (string n in nSet) lines.Add($"Name={n}");
+
+        File.WriteAllText(fullPath, string.Join("\n", lines) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return fullPath;
+    }
+
+    public static string WriteSpecificWeaponsFragment(
+        string outputDataRoot,
+        IEnumerable<string> pluginFormSpecs,
+        IEnumerable<string>? weaponNames = null,
+        IEnumerable<string>? wholePlugins = null)
+    {
+        var cur = ReadSpecificWeaponsFragment(outputDataRoot);
+        var plugins = new List<string>(cur.Plugins);
+        var refs = new List<string>(cur.WeaponRefs);
+        var names = new List<string>(cur.Names);
+        if (wholePlugins != null) plugins.AddRange(wholePlugins);
+        if (pluginFormSpecs != null) refs.AddRange(pluginFormSpecs);
+        if (weaponNames != null) names.AddRange(weaponNames);
+        return SaveSpecificWeaponsFragment(outputDataRoot, plugins, refs, names);
+    }
+
     public static string WriteFragment(
         string outputDataRoot,
         int packNumber,

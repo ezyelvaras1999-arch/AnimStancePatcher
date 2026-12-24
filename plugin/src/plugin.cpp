@@ -367,6 +367,11 @@ void toggle_menu() { if (g_open) close_menu(); else open_menu(); }
 
 bool is_specific_weapon(uint32_t formId, const std::string& weaponName) {
     if (formId != 0) {
+        const uint32_t modByte = (formId >> 24) & 0xFFu;
+        for (const std::string& plug : g_cfg.specificWeaponPlugins) {
+            const int idx = game::find_plugin_index(plug);
+            if (idx >= 0 && (uint32_t)idx == modByte) return true;
+        }
         for (const auto& ref : g_cfg.specificWeaponRefs) {
             const uint32_t resolved = game::resolve_plugin_form(ref.plugin, ref.localFormId);
             if (resolved != 0 && resolved == formId) return true;

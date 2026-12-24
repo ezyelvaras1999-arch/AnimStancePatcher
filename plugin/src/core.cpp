@@ -93,7 +93,8 @@ void parse_raw(const std::string& text, Config* general, Config* specTarget, std
         std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
         if (iequals(section, "SpecificWeapons")) {
             if (!specTarget) continue;
-            if (iequals(key, "Weapon") || iequals(key, "Ref") || iequals(key, "FormID")) add_spec_value(val);
+            if (iequals(key, "Plugin") && !val.empty()) specTarget->specificWeaponPlugins.push_back(val);
+            else if (iequals(key, "Weapon") || iequals(key, "Ref") || iequals(key, "FormID")) add_spec_value(val);
             else if (iequals(key, "Name") && !val.empty()) specTarget->specificWeaponNames.push_back(val);
             continue;
         }
