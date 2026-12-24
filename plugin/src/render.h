@@ -44,6 +44,8 @@ struct QuickModel {
     int                      weaponOffY = 0;
     int                      listOffX = 0;
     int                      listOffY = 0;
+    bool                     usingGamepad = false;
+    bool                     specificWeaponLocked = false;
     bool                     editing = false;
     int                      editTarget = 0;  // 0 = Weapon, 1 = List
     std::string              toastTitle;

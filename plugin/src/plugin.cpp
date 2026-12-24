@@ -73,6 +73,7 @@ std::set<int>      g_autoAppliedCats;                // categories already auto-
 DWORD              g_lastEquipCheckTick = 0;
 uint32_t           g_lastSeenFormId = 0;
 int                g_lastSeenCat = -1;
+bool               g_lastInputIsGamepad = false;
 
 struct UiLock { UiLock() { EnterCriticalSection(&g_uiCs); } ~UiLock() { LeaveCriticalSection(&g_uiCs); } };
 
@@ -366,6 +367,10 @@ void toggle_menu() { if (g_open) close_menu(); else open_menu(); }
 
 bool is_specific_weapon(uint32_t formId, const std::string& weaponName) {
     if (formId != 0) {
+        for (const auto& ref : g_cfg.specificWeaponRefs) {
+            const uint32_t resolved = game::resolve_plugin_form(ref.plugin, ref.localFormId);
+            if (resolved != 0 && resolved == formId) return true;
+        }
         const uint32_t local = formId & 0x00FFFFFFu;
         for (uint32_t f : g_cfg.specificWeaponForms)
             if (f == formId || f == local) return true;
@@ -423,6 +428,10 @@ void trigger_quick() {
 
 void on_quick_key(as::Key key) {
     UiLock l;
+    if (g_isSpecificEquipped) {
+        if (key == as::Key::Escape) close_quick(true);
+        return;
+    }
     if (g_quickCat < 0 || g_quickCat >= (int)g_cfg.categories.size()) { close_quick(); return; }
     const int n = (int)g_cfg.categories[g_quickCat].styles.size();
     if (n <= 0) { close_quick(); return; }
@@ -480,6 +489,8 @@ void handle_event(const InputEvent* e) {
     }
 
     if (b->value == 0.f || b->duration != 0.f) return;   // a fresh press only
+    if (e->device == kDevice_Gamepad) g_lastInputIsGamepad = true;
+    else if (e->device == kDevice_Keyboard || e->device == kDevice_Mouse) g_lastInputIsGamepad = false;
 
     // HUD Edit Mode: redirect navigation, target switch, scale, reset, save, cancel
     if (g_open && g_hudEditMode) {
@@ -630,7 +641,7 @@ void handle_event(const InputEvent* e) {
         close_quick(true);
         return;
     }
-    if (g_quickOpen && ((e->device == kDevice_Keyboard && b->scan == 19) ||
+    if (g_quickOpen && !g_isSpecificEquipped && ((e->device == kDevice_Keyboard && b->scan == 19) ||
                         (e->device == kDevice_Gamepad && (b->scan & 0x4000)))) {
         UiLock l;
         choose(g_quickCat, -1);
@@ -717,6 +728,10 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
         for (const InputEvent* e = *head; e && game::readable(e, sizeof(ButtonEvent)) && guard < 64; e = e->next, ++guard) {
             if (e->type != kEvent_Button) continue;
             const ButtonEvent* b = (const ButtonEvent*)e;
+            if (b->value != 0.f) {
+                if (e->device == kDevice_Gamepad) g_lastInputIsGamepad = true;
+                else if (e->device == kDevice_Keyboard || e->device == kDevice_Mouse) g_lastInputIsGamepad = false;
+            }
             const bool down = (b->value != 0.f);
             const bool fresh = (b->duration == 0.f);
 
@@ -1062,6 +1077,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
             qm.weaponOffY = g_cfg.quickWeaponOffY;
             qm.listOffX = g_cfg.quickListOffX;
             qm.listOffY = g_cfg.quickListOffY;
+            qm.usingGamepad = g_lastInputIsGamepad;
             qm.editing = true;
             qm.editTarget = g_hudEditTarget;
             drawOk = ui::draw_quick((IDirect3DDevice9*)device, width, height, qm);
@@ -1096,6 +1112,8 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
             qm.weaponOffY = g_cfg.quickWeaponOffY;
             qm.listOffX = g_cfg.quickListOffX;
             qm.listOffY = g_cfg.quickListOffY;
+            qm.usingGamepad = g_lastInputIsGamepad;
+            qm.specificWeaponLocked = g_isSpecificEquipped;
             qm.drawPointer = m.drawPointer;
             qm.pointerX = g_px >= 0 ? g_px : width * 0.5f;
             qm.pointerY = g_py >= 0 ? g_py : height * 0.5f;
@@ -1118,6 +1136,7 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
     UiLock l;
     RECT rc; float sx = 1.f, sy = 1.f;
     if (hwnd && GetClientRect((HWND)hwnd, &rc) && rc.right > 0 && rc.bottom > 0 && g_w > 0) { sx = (float)g_w / rc.right; sy = (float)g_h / rc.bottom; }
+    g_lastInputIsGamepad = false;
     if (msg == 0x020A /*WM_MOUSEWHEEL*/ && g_w > 0) {
         const DWORD now = GetTickCount();
         if (now - g_lastWheelTick >= 30) {
@@ -1165,6 +1184,10 @@ KHAOS_ABI bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wp, 
                 return true;
             }
             if (g_quickOpen && g_quickCat >= 0 && g_quickCat < (int)g_cfg.categories.size()) {
+                if (g_isSpecificEquipped) {
+                    if (msg == 0x0201) close_quick(false);
+                    return true;
+                }
                 const int n = (int)g_cfg.categories[g_quickCat].styles.size();
                 if (g_cfg.quickMode == as::QuickSwitchMode::QuickWheel) {
                     int idx = ui::quick_wheel_hit_test(g_w, g_h, n, g_px, g_py);

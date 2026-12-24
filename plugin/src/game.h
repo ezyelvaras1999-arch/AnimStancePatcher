@@ -41,6 +41,7 @@ void request_switch(int cat, int style);
 void set_slow_time(bool active, int percent);
 void request_time_sync(bool active, int percent);
 
+uint32_t resolve_plugin_form(const std::string& pluginName, uint32_t localFormId);
 bool readable(const void* p, unsigned n);
 
 } // namespace game

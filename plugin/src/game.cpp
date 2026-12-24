@@ -41,6 +41,7 @@ Snapshot           g_snap;
 Result             g_result;
 int                g_expectCat = -1, g_expectStyle = -1;
 std::map<uint32_t, void*> g_spells;
+std::map<std::string, int> g_modIndices;
 bool  g_slowSigChecked = false, g_slowSigOk = false, g_timeActive = false;
 float g_timePrevious = 1.f, g_timeRequested = 0.2f;
 
@@ -269,6 +270,20 @@ void push_task(int kind, int cat, int style, bool verify) {
 
 } // namespace
 
+uint32_t resolve_plugin_form(const std::string& pluginName, uint32_t localFormId) {
+    if (pluginName.empty() || !localFormId) return 0;
+    auto it = g_modIndices.find(pluginName);
+    int idx = -1;
+    if (it != g_modIndices.end()) {
+        idx = it->second;
+    } else {
+        idx = find_mod_index(pluginName.c_str());
+        g_modIndices[pluginName] = idx;
+    }
+    if (idx < 0 || idx > 0xFE) return 0;
+    return ((uint32_t)idx << 24) | (localFormId & 0x00FFFFFFu);
+}
+
 bool readable(const void* p, unsigned n) {
     MEMORY_BASIC_INFORMATION mbi;
     if (!p || !VirtualQuery(p, &mbi, sizeof mbi)) return false;
@@ -290,6 +305,7 @@ void init(const as::Config* cfg) {
     }
     g_modIndex = find_mod_index(cfg->plugin.c_str());
     g_spells.clear();
+    g_modIndices.clear();
     aslog("game layer: natives %s, plugin '%s' %s (index %02X)", g_ok ? "verified" : "NOT verified", cfg->plugin.c_str(),
          g_modIndex >= 0 ? "loaded" : "NOT loaded", g_modIndex >= 0 ? g_modIndex : 0);
 }

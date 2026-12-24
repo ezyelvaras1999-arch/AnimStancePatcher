@@ -34,8 +34,10 @@ struct Config {
     int                   quickWeaponOffY = 0;    // -500..500 (design px)
     int                   quickListOffX = 0;      // -500..500 (design px)
     int                   quickListOffY = 0;      // -500..500 (design px)
-    std::vector<std::string> specificWeaponNames; // zero-slot native weapon animations
-    std::vector<uint32_t>    specificWeaponForms; // optional local FormIDs
+    struct SpecificWeaponRef { std::string plugin; uint32_t localFormId = 0; };
+    std::vector<SpecificWeaponRef> specificWeaponRefs; // zero-slot Plugin|0xLocalFormID
+    std::vector<std::string>       specificWeaponNames; // zero-slot native weapon names
+    std::vector<uint32_t>          specificWeaponForms; // optional local/full FormIDs
     std::vector<Category> categories;
 };
 

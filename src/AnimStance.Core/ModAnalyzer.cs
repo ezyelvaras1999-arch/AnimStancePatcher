@@ -721,6 +721,48 @@ public static class ModAnalyzer
         return new CombatClassification(false, string.Empty, string.Empty, "Sem condição de arma de combate reconhecida", isSpecific);
     }
 
+    private static readonly Regex RxDarSpecificForm = new(
+        @"\b(?:IsEquippedRight|IsEquippedLeft|IsWorn)\s*\(\s*""([^""]+\.(?:esp|esm|esl))""\s*\|\s*(0x[0-9a-fA-F]+|\d+)\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RxOarSpecificForm = new(
+        @"""pluginName""\s*:\s*""([^""]+\.(?:esp|esm|esl))""[^}]{0,220}?""formID""\s*:\s*""?(0x[0-9a-fA-F]+|[0-9a-fA-F]{1,8})""?",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Extracts Plugin.esp|0xLocalFormID weapon references from DAR/OAR specific-weapon conditions.
+    /// </summary>
+    public static List<string> ExtractSpecificWeaponSpecs(string rawConditionText)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(rawConditionText)) return result;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (Match m in RxDarSpecificForm.Matches(rawConditionText))
+        {
+            string plug = m.Groups[1].Value.Trim();
+            string num = m.Groups[2].Value.Trim();
+            string norm = num.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? num : $"0x{num}";
+            string spec = $"{plug}|{norm}";
+            if (seen.Add(spec)) result.Add(spec);
+        }
+
+        if (rawConditionText.Contains("IsEquippedRight", StringComparison.OrdinalIgnoreCase) ||
+            rawConditionText.Contains("IsEquippedLeft", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (Match m in RxOarSpecificForm.Matches(rawConditionText))
+            {
+                string plug = m.Groups[1].Value.Trim();
+                string num = m.Groups[2].Value.Trim();
+                if (!num.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) num = $"0x{num}";
+                string spec = $"{plug}|{num}";
+                if (seen.Add(spec)) result.Add(spec);
+            }
+        }
+
+        return result;
+    }
+
     private static bool ContainsAny(string text, params string[] tokens)
     {
         foreach (string t in tokens)

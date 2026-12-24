@@ -43,7 +43,7 @@ struct RawStyle { int order; Style st; };
 struct RawCat { std::string id; std::string label; std::vector<RawStyle> styles; };
 
 // Reads [General] into 'general' (when non-null) and every [Category.*] block into 'cats' (no validation).
-void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& cats, std::vector<std::string>* warnings, const std::string& origin) {
+void parse_raw(const std::string& text, Config* general, Config* specTarget, std::vector<RawCat>& cats, std::vector<std::string>* warnings, const std::string& origin) {
     auto warn = [&](int line, const std::string& m) { if (warnings) warnings->push_back(origin + "line " + std::to_string(line) + ": " + m); };
     std::string section;
     RawCat* cur = nullptr;
@@ -68,20 +68,33 @@ void parse_raw(const std::string& text, Config* general, std::vector<RawCat>& ca
             continue;
         }
         size_t eq = line.find('=');
+        auto add_spec_value = [&](const std::string& s) {
+            if (!specTarget || s.empty()) return;
+            size_t bar = s.rfind('|');
+            if (bar != std::string::npos) {
+                std::string plug = trim(s.substr(0, bar));
+                uint32_t fid = 0;
+                if (!plug.empty() && parse_uint(s.substr(bar + 1), fid) && fid) {
+                    specTarget->specificWeaponRefs.push_back(Config::SpecificWeaponRef{ plug, fid & 0x00FFFFFFu });
+                    return;
+                }
+            }
+            uint32_t v = 0;
+            if (parse_uint(s, v) && v) specTarget->specificWeaponForms.push_back(v);
+            else specTarget->specificWeaponNames.push_back(s);
+        };
         if (eq == std::string::npos) {
-            if (iequals(section, "SpecificWeapons") && general && !line.empty()) {
-                uint32_t v = 0;
-                if (parse_uint(line, v) && v) general->specificWeaponForms.push_back(v);
-                else general->specificWeaponNames.push_back(line);
+            if (iequals(section, "SpecificWeapons") && specTarget && !line.empty()) {
+                add_spec_value(line);
                 continue;
             }
             warn(lineNo, "no '='"); continue;
         }
         std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
         if (iequals(section, "SpecificWeapons")) {
-            if (!general) continue;
-            if (iequals(key, "Name") && !val.empty()) general->specificWeaponNames.push_back(val);
-            else if (iequals(key, "FormID")) { uint32_t v; if (parse_uint(val, v) && v) general->specificWeaponForms.push_back(v); }
+            if (!specTarget) continue;
+            if (iequals(key, "Weapon") || iequals(key, "Ref") || iequals(key, "FormID")) add_spec_value(val);
+            else if (iequals(key, "Name") && !val.empty()) specTarget->specificWeaponNames.push_back(val);
             continue;
         }
         if (iequals(section, "General")) {
@@ -171,10 +184,10 @@ bool load_config(const std::string& baseText, const std::vector<std::string>& fr
     out = Config{};
     err.clear();
     std::vector<RawCat> cats;
-    parse_raw(baseText, &out, cats, warnings, "");
+    parse_raw(baseText, &out, &out, cats, warnings, "");
     for (size_t i = 0; i < fragments.size(); ++i) {
         std::vector<RawCat> fc;
-        parse_raw(fragments[i], nullptr, fc, warnings, "fragment " + std::to_string(i + 1) + ": ");
+        parse_raw(fragments[i], nullptr, &out, fc, warnings, "fragment " + std::to_string(i + 1) + ": ");
         merge_raw(cats, fc);
     }
     // A selector may be used once in the whole configuration: it is the identity of a style.
