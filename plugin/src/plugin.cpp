@@ -668,7 +668,7 @@ void tick_equipped_stance(const game::EquippedPeek& ep, const game::Snapshot& sn
     UiLock l;
     const int liveEq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(snap);
     const uint32_t curFormId = ep.valid ? ep.weaponFormId : snap.weaponFormId;
-    const std::string curWpnName = ep.valid ? ep.weaponName : snap.weaponName;
+    const std::string curWpnName = snap.weaponName;
     if (liveEq < 0 || liveEq >= (int)g_cfg.categories.size()) return;
 
     const bool isSpec = is_specific_weapon(curFormId, curWpnName);
@@ -807,7 +807,7 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
     }
     if (g_cfgOk) {
         const DWORD nowTick = GetTickCount();
-        if (nowTick - g_lastEquipCheckTick >= 200) {
+        if (nowTick - g_lastEquipCheckTick >= 350) {
             g_lastEquipCheckTick = nowTick;
             const game::EquippedPeek ep = game::peek_equipped();
             if (ep.valid) {
@@ -816,9 +816,12 @@ void __attribute__((thiscall)) input_hook(void* self, InputEvent** head) {
                     g_lastSeenFormId = ep.weaponFormId;
                     g_lastSeenCat = liveEq;
                     game::request_refresh();
+                } else {
+                    const game::Snapshot snap = game::snapshot();
+                    if (snap.seq != 0 && snap.weaponFormId == ep.weaponFormId) {
+                        tick_equipped_stance(ep, snap);
+                    }
                 }
-                const game::Snapshot snap = game::snapshot();
-                tick_equipped_stance(ep, snap);
             }
         }
     }
@@ -1070,7 +1073,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
                     : ((g_cfg.quickMode == as::QuickSwitchMode::QuickBar) ? ui::QuickOverlayKind::QuickBar : ui::QuickOverlayKind::Showcase);
             qm.catId = g_cfg.categories[editCat].id;
             qm.catLabel = g_cfg.categories[editCat].label;
-            qm.weaponName = ep.valid ? ep.weaponName : snap.weaponName;
+            qm.weaponName = snap.weaponName;
             qm.previewTex = fetch_runicwheel_preview((IDirect3DDevice9*)device, liveForm);
             qm.styles = g_cfg.categories[editCat].styles;
             qm.activeStyle = (editCat < (int)m.current.size()) ? m.current[editCat] : 0;
@@ -1105,7 +1108,7 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
                     : ((g_cfg.quickMode == as::QuickSwitchMode::QuickBar) ? ui::QuickOverlayKind::QuickBar : ui::QuickOverlayKind::Showcase);
             qm.catId = g_cfg.categories[g_quickCat].id;
             qm.catLabel = g_cfg.categories[g_quickCat].label;
-            qm.weaponName = ep.valid ? ep.weaponName : snap.weaponName;
+            qm.weaponName = snap.weaponName;
             qm.previewTex = fetch_runicwheel_preview((IDirect3DDevice9*)device, liveForm);
             qm.styles = g_cfg.categories[g_quickCat].styles;
             qm.activeStyle = (g_quickCat < (int)m.current.size()) ? m.current[g_quickCat] : 0;

@@ -140,6 +140,16 @@ public partial class MainWindow : Window
     private bool _isEditingCell;
     private bool _isManualMode;
     private bool _manualSortByClass;
+    private sealed class SpecificPackCandidate
+    {
+        public string DisplayName { get; init; } = "";
+        public string ModName { get; init; } = "";
+        public string AutoPlugin { get; init; } = "";
+        public List<string> AutoRefs { get; init; } = new();
+        public string StatusText { get; set; } = "";
+        public override string ToString() => string.IsNullOrEmpty(StatusText) ? DisplayName : $"{DisplayName}  [{StatusText}]";
+    }
+    private readonly List<SpecificPackCandidate> _detectedSpecificPacks = new();
     private bool _includeSpecificWeapons;
     private bool _showMixedPacks;
     private string? _selectedManualClassId;
@@ -665,19 +675,42 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_detectedSpecificPacks.Count == 0 && !string.IsNullOrWhiteSpace(SourcePathBox.Text))
+            ScanPath(SourcePathBox.Text.Trim());
+
         var rules = StanceRegistry.ReadSpecificWeaponsFragment(outRoot);
+        var availablePlugins = DiscoverActivePlugins(SourcePathBox.Text.Trim());
+        var detectedItems = new ObservableCollection<SpecificPackCandidate>();
         var ruleItems = new ObservableCollection<string>();
-        void ReloadRuleItems()
+
+        string ResolveBestPlugin(SpecificPackCandidate sp)
         {
+            if (!string.IsNullOrEmpty(sp.AutoPlugin)) return sp.AutoPlugin;
+            string slug = ModAnalyzer.Slug(sp.DisplayName).Replace("-", "");
+            return availablePlugins.FirstOrDefault(p =>
+            {
+                string ps = Path.GetFileNameWithoutExtension(p).Replace(" ", "").Replace("_", "").Replace("-", "");
+                return ps.Length >= 3 && slug.Contains(ps, StringComparison.OrdinalIgnoreCase);
+            }) ?? "";
+        }
+
+        void RefreshLists()
+        {
+            detectedItems.Clear();
+            foreach (var sp in _detectedSpecificPacks)
+            {
+                string guess = ResolveBestPlugin(sp);
+                bool isSaved = (!string.IsNullOrEmpty(guess) && rules.Plugins.Contains(guess, StringComparer.OrdinalIgnoreCase)) ||
+                               sp.AutoRefs.Any(r => rules.WeaponRefs.Contains(r, StringComparer.OrdinalIgnoreCase));
+                sp.StatusText = isSaved ? $"Linked: {guess}" : (!string.IsNullOrEmpty(guess) ? $"Auto: {guess}" : "Needs ESP");
+                detectedItems.Add(sp);
+            }
             ruleItems.Clear();
             foreach (var p in rules.Plugins) ruleItems.Add($"Plugin={p}");
             foreach (var r in rules.WeaponRefs) ruleItems.Add($"Weapon={r}");
             foreach (var n in rules.Names) ruleItems.Add($"Name={n}");
         }
-        ReloadRuleItems();
-
-        var normalPacks = new ObservableCollection<RegisteredStyle>(_registry.Styles);
-        var availablePlugins = DiscoverActivePlugins(SourcePathBox.Text.Trim());
+        RefreshLists();
 
         var bg = new SolidColorBrush(Color.FromRgb(0x11, 0x16, 0x1F));
         var cardBg = new SolidColorBrush(Color.FromRgb(0x17, 0x1E, 0x2B));
@@ -688,10 +721,10 @@ public partial class MainWindow : Window
 
         var win = new Window
         {
-            Title = "Specific Weapons — Zero-Slot Rules",
-            Width = 860,
+            Title = "Specific Weapons — Detected Packs & Weapon Mods (0 Slots)",
+            Width = 880,
             Height = 560,
-            MinWidth = 720,
+            MinWidth = 740,
             MinHeight = 460,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = this,
@@ -700,21 +733,48 @@ public partial class MainWindow : Window
         };
 
         var root = new Grid { Margin = new Thickness(14) };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 
-        // Left column: Saved Rules + Normal Packs (Move to Specific)
+        // Left column: Detected Specific-Weapon Animation Packs + Saved Rules
         var leftGrid = new Grid();
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.2, GridUnitType.Star) });
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0.85, GridUnitType.Star) });
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var rulesLbl = new TextBlock { Text = "Saved Specific Rules (0 ESP Slots Used)", Foreground = gold, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
-        Grid.SetRow(rulesLbl, 0);
+        var detLbl = new TextBlock
+        {
+            Text = $"Detected Specific-Weapon Animation Packs ({_detectedSpecificPacks.Count})",
+            Foreground = gold,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        Grid.SetRow(detLbl, 0);
+        leftGrid.Children.Add(detLbl);
+
+        var detectedList = new ListBox
+        {
+            ItemsSource = detectedItems,
+            Background = cardBg,
+            Foreground = fg,
+            BorderBrush = edge,
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        Grid.SetRow(detectedList, 1);
+        leftGrid.Children.Add(detectedList);
+
+        var rulesLbl = new TextBlock
+        {
+            Text = "Saved Zero-Slot Rules (specific_weapons.ini)",
+            Foreground = gold,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        Grid.SetRow(rulesLbl, 2);
         leftGrid.Children.Add(rulesLbl);
 
         var rulesList = new ListBox
@@ -725,55 +785,26 @@ public partial class MainWindow : Window
             BorderBrush = edge,
             BorderThickness = new Thickness(1)
         };
-        Grid.SetRow(rulesList, 1);
+        Grid.SetRow(rulesList, 3);
         leftGrid.Children.Add(rulesList);
 
         var removeRuleBtn = new Button
         {
             Content = "Remove Selected Rule",
-            Margin = new Thickness(0, 6, 0, 12),
+            Margin = new Thickness(0, 6, 0, 0),
             Padding = new Thickness(10, 5, 10, 5),
             HorizontalAlignment = HorizontalAlignment.Left,
             Background = new SolidColorBrush(Color.FromRgb(0x4A, 0x1E, 0x1E)),
             Foreground = fg,
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x8A, 0x3A, 0x3A))
         };
-        Grid.SetRow(removeRuleBtn, 2);
+        Grid.SetRow(removeRuleBtn, 4);
         leftGrid.Children.Add(removeRuleBtn);
-
-        var packsLbl = new TextBlock { Text = "Registered Normal Packs (Select to Move to Specific)", Foreground = gold, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
-        Grid.SetRow(packsLbl, 3);
-        leftGrid.Children.Add(packsLbl);
-
-        var packsList = new ListBox
-        {
-            ItemsSource = normalPacks,
-            Background = cardBg,
-            Foreground = fg,
-            BorderBrush = edge,
-            BorderThickness = new Thickness(1),
-            DisplayMemberPath = "StyleName"
-        };
-        Grid.SetRow(packsList, 4);
-        leftGrid.Children.Add(packsList);
-
-        var moveBtn = new Button
-        {
-            Content = "Move Selected Pack to Specific (Free Slot)",
-            Margin = new Thickness(0, 6, 0, 0),
-            Padding = new Thickness(10, 5, 10, 5),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Color.FromRgb(0x20, 0x38, 0x52)),
-            Foreground = fg,
-            BorderBrush = gold
-        };
-        Grid.SetRow(moveBtn, 5);
-        leftGrid.Children.Add(moveBtn);
 
         Grid.SetColumn(leftGrid, 0);
         root.Children.Add(leftGrid);
 
-        // Right column: Rule Editor (Whole ESP default vs Exact Weapon)
+        // Right column: Weapon Mod (.esp/.esm/.esl) linker
         var rightCard = new Border
         {
             Background = cardBg,
@@ -783,8 +814,8 @@ public partial class MainWindow : Window
             Padding = new Thickness(14)
         };
         var rightStack = new StackPanel();
-        rightStack.Children.Add(new TextBlock { Text = "Add / Link Weapon Mod", Foreground = gold, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) });
-        rightStack.Children.Add(new TextBlock { Text = "Choose Whole ESP when the mod contains dedicated weapons, or Exact Weapon when it mixes regular and special weapons.", Foreground = dim, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 0, 0, 12) });
+        rightStack.Children.Add(new TextBlock { Text = "Linked Weapon Mod (.esp)", Foreground = gold, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        rightStack.Children.Add(new TextBlock { Text = "Select a detected specific pack on the left. The EXE auto-fills the weapon ESP when found — change it below if needed.", Foreground = dim, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 0, 0, 12) });
 
         var rbPlugin = new RadioButton { Content = "Whole Plugin / ESP (Default — recommended)", IsChecked = true, Foreground = fg, Margin = new Thickness(0, 0, 0, 6) };
         var rbExact = new RadioButton { Content = "Exact Weapon (Plugin|0xLocalFormID)", Foreground = fg, Margin = new Thickness(0, 0, 0, 12) };
@@ -820,9 +851,9 @@ public partial class MainWindow : Window
         rbPlugin.Checked += (_, __) => { fidBox.IsEnabled = false; fidLabel.Foreground = dim; };
         rbExact.Checked += (_, __) => { fidBox.IsEnabled = true; fidLabel.Foreground = fg; };
 
-        var addBtn = new Button
+        var saveBtn = new Button
         {
-            Content = "Save Rule to specific_weapons.ini",
+            Content = "Save Link to specific_weapons.ini",
             Padding = new Thickness(12, 7, 12, 7),
             Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x4A, 0x2E)),
             Foreground = fg,
@@ -830,24 +861,47 @@ public partial class MainWindow : Window
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 10)
         };
-        rightStack.Children.Add(addBtn);
+        rightStack.Children.Add(saveBtn);
 
         var statusTxt = new TextBlock { Foreground = dim, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
         rightStack.Children.Add(statusTxt);
 
+        detectedList.SelectionChanged += (_, __) =>
+        {
+            if (detectedList.SelectedItem is not SpecificPackCandidate sp) return;
+            string bestPlug = ResolveBestPlugin(sp);
+            pluginCombo.Text = bestPlug;
+            if (sp.AutoRefs.Count > 0 && sp.AutoRefs[0].Contains('|'))
+            {
+                var parts = sp.AutoRefs[0].Split('|');
+                fidBox.Text = parts.Length > 1 ? parts[1] : "";
+                statusTxt.Text = $"Auto-detected ref: {sp.AutoRefs[0]}";
+            }
+            else if (!string.IsNullOrEmpty(bestPlug))
+            {
+                fidBox.Text = "";
+                statusTxt.Text = $"Auto-matched plugin: {bestPlug}";
+            }
+            else
+            {
+                fidBox.Text = "";
+                statusTxt.Text = $"No plugin auto-matched for '{sp.DisplayName}'. Select the weapon ESP manually.";
+            }
+        };
+
         void SaveAll()
         {
             StanceRegistry.SaveSpecificWeaponsFragment(outRoot, rules.Plugins, rules.WeaponRefs, rules.Names);
-            ReloadRuleItems();
+            RefreshLists();
             RefreshRegistryState();
         }
 
-        addBtn.Click += (_, __) =>
+        saveBtn.Click += (_, __) =>
         {
             string plug = (pluginCombo.Text ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(plug))
             {
-                statusTxt.Text = "Select or type a plugin name (e.g. Berserker.esp).";
+                statusTxt.Text = "Select or type a weapon plugin (e.g. Berserker.esp).";
                 return;
             }
             if (rbPlugin.IsChecked == true)
@@ -882,45 +936,6 @@ public partial class MainWindow : Window
             else if (sel.StartsWith("Name=")) rules.Names.RemoveAll(x => x.Equals(sel[5..], StringComparison.OrdinalIgnoreCase));
             SaveAll();
             statusTxt.Text = $"Removed rule: {sel}";
-        };
-
-        moveBtn.Click += (_, __) =>
-        {
-            if (packsList.SelectedItem is not RegisteredStyle st) return;
-            string plug = (pluginCombo.Text ?? string.Empty).Trim();
-            if (string.IsNullOrEmpty(plug))
-            {
-                // Best-effort match from pack name against active plugins
-                string slug = ModAnalyzer.Slug(st.StyleName).Replace("-", "");
-                plug = availablePlugins.FirstOrDefault(p =>
-                    slug.Contains(Path.GetFileNameWithoutExtension(p).Replace(" ", "").Replace("_", "").Replace("-", ""), StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
-                if (!string.IsNullOrEmpty(plug))
-                    pluginCombo.Text = plug;
-            }
-            if (string.IsNullOrEmpty(plug))
-            {
-                statusTxt.Text = $"Select the weapon ESP for '{st.StyleName}' on the right, then click Move again.";
-                return;
-            }
-            var confirm = MessageBox.Show(win,
-                $"Move '{st.StyleName}' out of normal packs (freeing slot #{st.Slot}) and link it to '{plug}' as a zero-slot Specific Weapon?",
-                "Move to Specific", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
-
-            try
-            {
-                StanceRegistry.RemoveFragment(st);
-                if (!rules.Plugins.Contains(plug, StringComparer.OrdinalIgnoreCase))
-                    rules.Plugins.Add(plug);
-                SaveAll();
-                normalPacks.Clear();
-                foreach (var s in _registry.Styles) normalPacks.Add(s);
-                statusTxt.Text = $"Moved '{st.StyleName}' -> Plugin={plug} (slot #{st.Slot} freed).";
-            }
-            catch (Exception ex)
-            {
-                statusTxt.Text = $"Failed to move pack: {ex.Message}";
-            }
         };
 
         rightCard.Child = rightStack;
@@ -1060,6 +1075,7 @@ public partial class MainWindow : Window
             ? _allCandidates.OrderBy(c => WeaponTables.CategoryIndex(c.CategoryId)).ThenBy(c => c.MenuName, StringComparer.OrdinalIgnoreCase).ToList()
             : _allCandidates.OrderBy(c => c.MenuName, StringComparer.OrdinalIgnoreCase).ToList();
         _allCandidates.Clear();
+        _detectedSpecificPacks.Clear();
         foreach (var c in sorted) _allCandidates.Add(c);
         RefreshVisibleCandidates();
     }
@@ -1749,7 +1765,23 @@ public partial class MainWindow : Window
                     }
                     var cls = ModAnalyzer.ClassifyDar(raw, $"{cleanBaseName} {subName}", hkxFiles);
                     if (!cls.IsCombatWeapon) { skippedNonCombat++; continue; }
-                    if (cls.IsSpecificWeapon && !_includeSpecificWeapons) continue;
+                    if (cls.IsSpecificWeapon)
+                    {
+                        var autoRefs = ModAnalyzer.ExtractSpecificWeaponSpecs(raw);
+                        string autoPlug = autoRefs.Count > 0 ? autoRefs[0].Split('|')[0] : "";
+                        string spName = $"{cleanBaseName} ({cls.CombinationLabel})";
+                        if (!_detectedSpecificPacks.Any(x => x.DisplayName.Equals(spName, StringComparison.OrdinalIgnoreCase) && x.ModName.Equals(modName, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _detectedSpecificPacks.Add(new SpecificPackCandidate
+                            {
+                                DisplayName = spName,
+                                ModName = modName,
+                                AutoPlugin = autoPlug,
+                                AutoRefs = autoRefs
+                            });
+                        }
+                        continue;
+                    }
                     classified.Add((condFile, subName, cls, TextPatcher.DarFindSelector(raw, _registry.PluginName), raw));
                 }
                 if (specials.Count > 0 && classified.Count > 0)
@@ -1804,7 +1836,23 @@ public partial class MainWindow : Window
                         var (raw, _) = ReadFileWithBom(cfg);
                         var cls = ModAnalyzer.ClassifyOar(raw, $"{packName} {Path.GetFileName(folder)}", hkxFiles);
                         if (!cls.IsCombatWeapon) { skippedNonCombat++; continue; }
-                        if (cls.IsSpecificWeapon && !_includeSpecificWeapons) continue;
+                        if (cls.IsSpecificWeapon)
+                        {
+                            var autoRefs = ModAnalyzer.ExtractSpecificWeaponSpecs(raw);
+                            string autoPlug = autoRefs.Count > 0 ? autoRefs[0].Split('|')[0] : "";
+                            string spName = $"{cleanBaseName} ({cls.CombinationLabel})";
+                            if (!_detectedSpecificPacks.Any(x => x.DisplayName.Equals(spName, StringComparison.OrdinalIgnoreCase) && x.ModName.Equals(modName, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                _detectedSpecificPacks.Add(new SpecificPackCandidate
+                                {
+                                    DisplayName = spName,
+                                    ModName = modName,
+                                    AutoPlugin = autoPlug,
+                                    AutoRefs = autoRefs
+                                });
+                            }
+                            continue;
+                        }
                         classified.Add((cfg, cls, TextPatcher.OarFindSelector(raw, _registry.PluginName), raw));
                     }
                     foreach (var grp in classified.GroupBy(x => (x.Cls.CategoryId, x.Cls.CombinationLabel, x.Cls.IsSpecificWeapon)))

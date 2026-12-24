@@ -100,7 +100,7 @@ std::string read_form_name(void* form) {
 
 void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
                 as::WeaponKeywordKind& outRightKw, as::WeaponKeywordKind& outLeftKw,
-                uint32_t& outWeaponFormId, std::string& outWeaponName) {
+                uint32_t& outWeaponFormId, std::string& outWeaponName, bool readName = true, bool readKeywords = true) {
     outRightType = -1;
     outLeft = as::LeftHandKind::Empty;
     outRightKw = as::WeaponKeywordKind::None;
@@ -118,9 +118,9 @@ void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
         if (*((uint8_t*)right + 0x12) != 0x29) outRightType = as::kHandHoldsOther;
         else {
             outRightType = *((uint8_t*)right + 0xC0 + 0x31);             // TESObjectWEAP::gameData.type
-            outRightKw = read_weapon_keyword(right);
+            if (readKeywords) outRightKw = read_weapon_keyword(right);
             outWeaponFormId = *(uint32_t*)((uint8_t*)right + 0x0C);
-            outWeaponName = read_form_name(right);
+            if (readName) outWeaponName = read_form_name(right);
         }
     }
 
@@ -131,7 +131,7 @@ void read_hands(void* p, int& outRightType, as::LeftHandKind& outLeft,
         const uint8_t leftFt = *((uint8_t*)left + 0x12);
         if (leftFt == 0x29) {
             outLeft = as::LeftHandKind::Weapon;
-            outLeftKw = read_weapon_keyword(left);
+            if (readKeywords) outLeftKw = read_weapon_keyword(left);
         } else if (leftFt == 0x1A) {
             outLeft = as::LeftHandKind::Shield;                          // TESObjectARMO in left hand = Shield
         } else if (leftFt == 0x16 || leftFt == 0x17) {
@@ -319,7 +319,7 @@ EquippedPeek peek_equipped() {
     if (!g_ok) return ep;
     void* p = player();
     if (!p) return ep;
-    read_hands(p, ep.weaponType, ep.leftHand, ep.rightKeyword, ep.leftKeyword, ep.weaponFormId, ep.weaponName);
+    read_hands(p, ep.weaponType, ep.leftHand, ep.rightKeyword, ep.leftKeyword, ep.weaponFormId, ep.weaponName, /*readName=*/false, /*readKeywords=*/false);
     ep.valid = (ep.weaponType != -1);
     return ep;
 }
