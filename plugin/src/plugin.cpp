@@ -368,7 +368,15 @@ void toggle_menu() { if (g_open) close_menu(); else open_menu(); }
 bool is_specific_weapon(uint32_t formId, const std::string& weaponName) {
     if (formId != 0) {
         const uint32_t modByte = (formId >> 24) & 0xFFu;
+        auto is_base_master = [](const std::string& name) {
+            return _stricmp(name.c_str(), "Skyrim.esm") == 0 ||
+                   _stricmp(name.c_str(), "Update.esm") == 0 ||
+                   _stricmp(name.c_str(), "Dawnguard.esm") == 0 ||
+                   _stricmp(name.c_str(), "HearthFires.esm") == 0 ||
+                   _stricmp(name.c_str(), "Dragonborn.esm") == 0;
+        };
         for (const std::string& plug : g_cfg.specificWeaponPlugins) {
+            if (is_base_master(plug)) continue; // never lock all vanilla weapons via whole-ESP rule
             const int idx = game::find_plugin_index(plug);
             if (idx >= 0 && (uint32_t)idx == modByte) return true;
         }

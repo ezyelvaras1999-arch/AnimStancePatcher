@@ -568,29 +568,60 @@ public partial class MainWindow : Window
     // ---- Drop Zone (.zip / .rar / .7z / folder) ----
     private void ArchiveDropZone_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        bool ok = e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                  e.Data.GetDataPresent(DataFormats.UnicodeText) ||
+                  e.Data.GetDataPresent(DataFormats.Text);
+        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void ArchiveDropZone_Drop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
-        HandleDroppedSource(paths[0]);
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length > 0)
+        {
+            HandleDroppedSource(paths[0]);
+            e.Handled = true;
+            return;
+        }
+        string? txt = (e.Data.GetDataPresent(DataFormats.UnicodeText) ? e.Data.GetData(DataFormats.UnicodeText) : e.Data.GetData(DataFormats.Text)) as string;
+        if (!string.IsNullOrWhiteSpace(txt))
+        {
+            HandleDroppedSource(txt.Trim().Trim('"'));
+            e.Handled = true;
+        }
     }
 
-    private void Window_DragOver(object sender, DragEventArgs e)
+    private void ArchiveDropZone_Click(object sender, MouseButtonEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select Mod Archive (.zip / .rar / .7z)",
+            Filter = "Mod Archives (*.zip;*.rar;*.7z)|*.zip;*.rar;*.7z|All Files (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FileName))
+            HandleDroppedSource(dlg.FileName);
     }
 
-    private void Window_Drop(object sender, DragEventArgs e)
+    private void Window_KeyDown_Paste(object sender, KeyEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
-        HandleDroppedSource(paths[0]);
+        if (e.Key == Key.V && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (Keyboard.FocusedElement is TextBox) return;
+            if (Clipboard.ContainsText())
+            {
+                string txt = Clipboard.GetText().Trim().Trim('"');
+                if (!string.IsNullOrEmpty(txt) && (File.Exists(txt) || Directory.Exists(txt)))
+                {
+                    HandleDroppedSource(txt);
+                    e.Handled = true;
+                }
+            }
+        }
     }
+
+    private void Window_DragOver(object sender, DragEventArgs e) => ArchiveDropZone_DragOver(sender, e);
+    private void Window_Drop(object sender, DragEventArgs e) => ArchiveDropZone_Drop(sender, e);
 
     private void HandleDroppedSource(string path)
     {
@@ -613,8 +644,12 @@ public partial class MainWindow : Window
                 {
                     entry.WriteToDirectory(destDir, new ExtractionOptions { ExtractFullPath = true, Overwrite = true });
                 }
+                string scanTarget = destDir;
+                var subDirs = Directory.GetDirectories(destDir);
+                if (subDirs.Length == 1 && Directory.GetFiles(destDir).Length == 0)
+                    scanTarget = subDirs[0];
                 SetStatus($"Extracted '{modFolderName}' -> scanning...", false);
-                ScanPath(destDir);
+                ScanPath(scanTarget);
             }
             catch (Exception ex)
             {
@@ -851,6 +886,15 @@ public partial class MainWindow : Window
         rbPlugin.Checked += (_, __) => { fidBox.IsEnabled = false; fidLabel.Foreground = dim; };
         rbExact.Checked += (_, __) => { fidBox.IsEnabled = true; fidLabel.Foreground = fg; };
 
+        static bool IsBaseGameMaster(string plug)
+        {
+            return plug.Equals("Skyrim.esm", StringComparison.OrdinalIgnoreCase) ||
+                   plug.Equals("Update.esm", StringComparison.OrdinalIgnoreCase) ||
+                   plug.Equals("Dawnguard.esm", StringComparison.OrdinalIgnoreCase) ||
+                   plug.Equals("HearthFires.esm", StringComparison.OrdinalIgnoreCase) ||
+                   plug.Equals("Dragonborn.esm", StringComparison.OrdinalIgnoreCase);
+        }
+
         var saveBtn = new Button
         {
             Content = "Save Link to specific_weapons.ini",
@@ -859,9 +903,21 @@ public partial class MainWindow : Window
             Foreground = fg,
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x4C, 0xA8, 0x68)),
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 10)
+            Margin = new Thickness(0, 0, 0, 8)
         };
         rightStack.Children.Add(saveBtn);
+
+        var saveAllRefsBtn = new Button
+        {
+            Content = "Save ALL Auto-Detected Weapon Refs",
+            Padding = new Thickness(12, 6, 12, 6),
+            Background = new SolidColorBrush(Color.FromRgb(0x20, 0x38, 0x52)),
+            Foreground = fg,
+            BorderBrush = gold,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        rightStack.Children.Add(saveAllRefsBtn);
 
         var statusTxt = new TextBlock { Foreground = dim, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
         rightStack.Children.Add(statusTxt);
@@ -875,7 +931,9 @@ public partial class MainWindow : Window
             {
                 var parts = sp.AutoRefs[0].Split('|');
                 fidBox.Text = parts.Length > 1 ? parts[1] : "";
-                statusTxt.Text = $"Auto-detected ref: {sp.AutoRefs[0]}";
+                if (IsBaseGameMaster(bestPlug) || sp.AutoRefs.Count > 1)
+                    rbExact.IsChecked = true;
+                statusTxt.Text = $"Auto-detected {sp.AutoRefs.Count} exact ref(s) — first: {sp.AutoRefs[0]}";
             }
             else if (!string.IsNullOrEmpty(bestPlug))
             {
@@ -906,7 +964,16 @@ public partial class MainWindow : Window
             }
             if (rbPlugin.IsChecked == true)
             {
-                if (!rules.Plugins.Contains(plug, StringComparer.OrdinalIgnoreCase))
+                if (IsBaseGameMaster(plug))
+                {
+                    rbExact.IsChecked = true;
+                    statusTxt.Text = $"Blocked: whole-ESP rule for '{plug}' would lock ALL vanilla weapons! Use 'Save ALL Auto-Detected Weapon Refs' or Exact Weapon instead.";
+                    MessageBox.Show(win,
+                        $"You cannot link '{plug}' as a whole ESP because it would lock all vanilla Skyrim weapons.\n\nClick 'Save ALL Auto-Detected Weapon Refs' to save only the exact weapon FormIDs referenced by this pack.",
+                        "Base Master Protected", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (!rules.Plugins.Contains(plug, StringComparison.OrdinalIgnoreCase))
                     rules.Plugins.Add(plug);
                 SaveAll();
                 statusTxt.Text = $"Saved whole-ESP rule: Plugin={plug}";
@@ -926,6 +993,26 @@ public partial class MainWindow : Window
                 SaveAll();
                 statusTxt.Text = $"Saved exact weapon rule: Weapon={spec}";
             }
+        };
+
+        saveAllRefsBtn.Click += (_, __) =>
+        {
+            if (detectedList.SelectedItem is not SpecificPackCandidate sp || sp.AutoRefs.Count == 0)
+            {
+                statusTxt.Text = "Select a detected pack that has auto-detected weapon refs first.";
+                return;
+            }
+            int added = 0;
+            foreach (var r in sp.AutoRefs)
+            {
+                if (!rules.WeaponRefs.Contains(r, StringComparer.OrdinalIgnoreCase))
+                {
+                    rules.WeaponRefs.Add(r);
+                    added++;
+                }
+            }
+            SaveAll();
+            statusTxt.Text = $"Saved {added} exact weapon ref(s) from '{sp.DisplayName}' (total: {sp.AutoRefs.Count}).";
         };
 
         removeRuleBtn.Click += (_, __) =>

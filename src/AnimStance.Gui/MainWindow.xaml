@@ -210,13 +210,15 @@
             </Grid.ColumnDefinitions>
 
             <!-- Left: Drop Zone for .zip / .rar / .7z / folder -->
-            <Border Grid.Column="0" Background="#0A1220" BorderBrush="#2563EB" BorderThickness="1.5"
-                    CornerRadius="8" Padding="18,16" AllowDrop="True"
-                    DragOver="ArchiveDropZone_DragOver" Drop="ArchiveDropZone_Drop">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Border x:Name="ArchiveDropZone" Grid.Column="0" Background="#0A1220" BorderBrush="#2563EB" BorderThickness="1.5"
+                    CornerRadius="8" Padding="18,16" AllowDrop="True" Cursor="Hand"
+                    PreviewDragOver="ArchiveDropZone_DragOver" PreviewDrop="ArchiveDropZone_Drop"
+                    DragOver="ArchiveDropZone_DragOver" Drop="ArchiveDropZone_Drop"
+                    MouseLeftButtonUp="ArchiveDropZone_Click">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                     <TextBlock x:Name="DropZoneTitle" Text="Drop Mod Archive (.zip / .rar / .7z) or Animation Folder"
                                FontSize="14.5" FontWeight="SemiBold" Foreground="#93C5FD" HorizontalAlignment="Center"/>
-                    <TextBlock x:Name="DropZoneSub" Text="Extracts to Mods Folder, scans packs, and loads them into the list below"
+                    <TextBlock x:Name="DropZoneSub" Text="Click to browse, Ctrl+V to paste path, or drop archive/folder here"
                                FontSize="11.5" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
             </Border>

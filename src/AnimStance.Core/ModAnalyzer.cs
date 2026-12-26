@@ -714,15 +714,27 @@ public static class ModAnalyzer
         if (ContainsAny(combined, "h2h_", "unarmed"))
             return new CombatClassification(true, "Unarmed", "Unarmed", string.Empty, isSpecific);
 
+        if (ContainsAny(combined, "KatanaCrafting.esp", "katana") &&
+            ContainsAny(rawText, "IsEquippedHasKeyword", "IsEquipped"))
+        {
+            if (ContainsAny(combined, "dual wielding", "dual katana", "dw "))
+                return new CombatClassification(true, "DualSword", "Dual Katana", string.Empty, true);
+            if (ContainsAny(combined, "two handed", "dai katana", "2h", "daikatana"))
+                return new CombatClassification(true, "TwoHandSword", "Dai Katana 2H", string.Empty, true);
+            return new CombatClassification(true, "OneHandSword", "Katana 1H", string.Empty, true);
+        }
+
         if (isSpecific && (rawText.Contains("IsEquippedRight(", StringComparison.OrdinalIgnoreCase) ||
-                           rawText.Contains("IsEquippedLeft(", StringComparison.OrdinalIgnoreCase)))
+                           rawText.Contains("IsEquippedLeft(", StringComparison.OrdinalIgnoreCase) ||
+                           rawText.Contains("IsEquippedHasKeyword", StringComparison.OrdinalIgnoreCase) ||
+                           rawText.Contains("\"condition\": \"IsEquipped\"", StringComparison.OrdinalIgnoreCase)))
             return new CombatClassification(true, "OneHandSword", "Specific Weapon", string.Empty, true);
 
         return new CombatClassification(false, string.Empty, string.Empty, "Sem condição de arma de combate reconhecida", isSpecific);
     }
 
     private static readonly Regex RxDarSpecificForm = new(
-        @"\b(?:IsEquippedRight|IsEquippedLeft|IsWorn)\s*\(\s*""([^""]+\.(?:esp|esm|esl))""\s*\|\s*(0x[0-9a-fA-F]+|\d+)\s*\)",
+        @"\b(?:IsEquippedRight|IsEquippedLeft|IsEquipped|IsWorn)\s*\(\s*""([^""]+\.(?:esp|esm|esl))""\s*\|\s*(0x[0-9a-fA-F]+|\d+)\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex RxOarSpecificForm = new(
@@ -748,7 +760,9 @@ public static class ModAnalyzer
         }
 
         if (rawConditionText.Contains("IsEquippedRight", StringComparison.OrdinalIgnoreCase) ||
-            rawConditionText.Contains("IsEquippedLeft", StringComparison.OrdinalIgnoreCase))
+            rawConditionText.Contains("IsEquippedLeft", StringComparison.OrdinalIgnoreCase) ||
+            rawConditionText.Contains("IsEquippedHasKeyword", StringComparison.OrdinalIgnoreCase) ||
+            rawConditionText.Contains("\"condition\": \"IsEquipped\"", StringComparison.OrdinalIgnoreCase))
         {
             foreach (Match m in RxOarSpecificForm.Matches(rawConditionText))
             {
