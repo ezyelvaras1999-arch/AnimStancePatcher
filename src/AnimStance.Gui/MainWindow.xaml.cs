@@ -150,7 +150,7 @@ public partial class MainWindow : Window
         public override string ToString() => string.IsNullOrEmpty(StatusText) ? DisplayName : $"{DisplayName}  [{StatusText}]";
     }
     private readonly List<SpecificPackCandidate> _detectedSpecificPacks = new();
-    private bool _includeSpecificWeapons;
+    private bool _includeSpecificWeapons = false;
     private bool _showMixedPacks;
     private string? _selectedManualClassId;
 
@@ -973,7 +973,7 @@ public partial class MainWindow : Window
                         "Base Master Protected", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-                if (!rules.Plugins.Contains(plug, StringComparison.OrdinalIgnoreCase))
+                if (!rules.Plugins.Contains(plug, StringComparer.OrdinalIgnoreCase))
                     rules.Plugins.Add(plug);
                 SaveAll();
                 statusTxt.Text = $"Saved whole-ESP rule: Plugin={plug}";
