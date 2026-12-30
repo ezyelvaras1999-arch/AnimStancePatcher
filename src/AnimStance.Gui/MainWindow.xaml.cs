@@ -727,7 +727,7 @@ public partial class MainWindow : Window
 
     private void OarDarEditorRcBtn_Click(object sender, RoutedEventArgs e)
     {
-        string folder = BaseModDirBox.Text.Trim();
+        string folder = !string.IsNullOrWhiteSpace(SourcePathBox.Text) ? SourcePathBox.Text.Trim() : BaseModDirBox.Text.Trim();
         var win = new OarDarEditorWindow(folder, this.Resources) { Owner = this };
         win.ShowDialog();
     }
@@ -826,7 +826,8 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = this,
             Background = bg,
-            Foreground = fg
+            Foreground = fg,
+            Resources = this.Resources
         };
 
         var root = new Grid { Margin = new Thickness(14) };
@@ -877,6 +878,7 @@ public partial class MainWindow : Window
         var rulesList = new ListBox
         {
             ItemsSource = ruleItems,
+            SelectionMode = SelectionMode.Extended,
             Background = cardBg,
             Foreground = fg,
             BorderBrush = edge,
@@ -887,7 +889,7 @@ public partial class MainWindow : Window
 
         var removeRuleBtn = new Button
         {
-            Content = "Remove Selected Rule",
+            Content = "Remove Selected Rule(s)",
             Margin = new Thickness(0, 6, 0, 0),
             Padding = new Thickness(10, 5, 10, 5),
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -1077,14 +1079,28 @@ public partial class MainWindow : Window
             statusTxt.Text = $"Saved {added} exact weapon ref(s) from '{sp.DisplayName}' (total: {sp.AutoRefs.Count}).";
         };
 
-        removeRuleBtn.Click += (_, __) =>
+        void RemoveSelectedRules()
         {
-            if (rulesList.SelectedItem is not string sel) return;
-            if (sel.StartsWith("Plugin=")) rules.Plugins.RemoveAll(x => x.Equals(sel[7..], StringComparison.OrdinalIgnoreCase));
-            else if (sel.StartsWith("Weapon=")) rules.WeaponRefs.RemoveAll(x => x.Equals(sel[7..], StringComparison.OrdinalIgnoreCase));
-            else if (sel.StartsWith("Name=")) rules.Names.RemoveAll(x => x.Equals(sel[5..], StringComparison.OrdinalIgnoreCase));
+            var picked = rulesList.SelectedItems.Cast<string>().ToList();
+            if (picked.Count == 0) return;
+            foreach (string sel in picked)
+            {
+                if (sel.StartsWith("Plugin=")) rules.Plugins.RemoveAll(x => x.Equals(sel[7..], StringComparison.OrdinalIgnoreCase));
+                else if (sel.StartsWith("Weapon=")) rules.WeaponRefs.RemoveAll(x => x.Equals(sel[7..], StringComparison.OrdinalIgnoreCase));
+                else if (sel.StartsWith("Name=")) rules.Names.RemoveAll(x => x.Equals(sel[5..], StringComparison.OrdinalIgnoreCase));
+            }
             SaveAll();
-            statusTxt.Text = $"Removed rule: {sel}";
+            statusTxt.Text = picked.Count == 1 ? $"Removed rule: {picked[0]}" : $"Removed {picked.Count} rules.";
+        }
+
+        removeRuleBtn.Click += (_, __) => RemoveSelectedRules();
+        rulesList.PreviewKeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Delete || ke.Key == Key.Back)
+            {
+                RemoveSelectedRules();
+                ke.Handled = true;
+            }
         };
 
         rightCard.Child = rightStack;
@@ -1572,7 +1588,7 @@ public partial class MainWindow : Window
             ItemsSource = list,
             AutoGenerateColumns = false,
             IsReadOnly = true,
-            SelectionMode = DataGridSelectionMode.Single,
+            SelectionMode = DataGridSelectionMode.Extended,
             Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x0E, 0x17)),
             RowBackground = new SolidColorBrush(Color.FromRgb(0x0A, 0x0F, 0x1A)),
             AlternatingRowBackground = new SolidColorBrush(Color.FromRgb(0x0E, 0x16, 0x26)),
@@ -1599,7 +1615,7 @@ public partial class MainWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var nameBox = new TextBox { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        var catBox = new ComboBox { Margin = new Thickness(0, 0, 8, 0), Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x1B, 0x33)), Foreground = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)), VerticalAlignment = VerticalAlignment.Center };
+        var catBox = new ComboBox { Margin = new Thickness(0, 0, 8, 0), Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x1B, 0x33)), Foreground = WhiteBrush, VerticalAlignment = VerticalAlignment.Center };
         foreach (string cid in WeaponTables.CategoryOrder) catBox.Items.Add(cid);
         if (catBox.Items.Count > 0) catBox.SelectedIndex = 0;
 
@@ -1651,22 +1667,38 @@ public partial class MainWindow : Window
             UpdateStatusRcs();
         };
 
-        delBtn.Click += (_, _) =>
+        void RemoveSelectedPacks()
         {
-            if (dg.SelectedItem is not RegisteredStyle rs) return;
-            if (StanceRegistry.IsBasePack(rs))
+            var picked = dg.SelectedItems.OfType<RegisteredStyle>().ToList();
+            if (picked.Count == 0) return;
+            var removable = picked.Where(r => !StanceRegistry.IsBasePack(r)).ToList();
+            if (removable.Count == 0)
             {
                 MessageBox.Show(win, "Base packs cannot be deleted directly. Use 'Replace Base' instead.", T("WarningTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            if (MessageBox.Show(win, $"Remove '{rs.StyleName}' and free slot {rs.Slot}?", T("WarningTitle"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            string prompt = removable.Count == 1
+                ? $"Remove '{removable[0].StyleName}' and free slot {removable[0].Slot}?"
+                : $"Remove {removable.Count} selected packs and free their slots?";
+            if (MessageBox.Show(win, prompt, T("WarningTitle"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return;
-            StanceRegistry.RemoveFragment(rs);
+            foreach (var rs in removable)
+                StanceRegistry.RemoveFragment(rs);
             RefreshRegistryState();
             list.Clear();
             foreach (var s in _registry.Styles) list.Add(s);
             win.Title = $"Manage Packs — {_registry.FreeSlotCount} / {SlotPool.DefaultSlotCount} free slots";
             UpdateStatusRcs();
+        }
+
+        delBtn.Click += (_, _) => RemoveSelectedPacks();
+        dg.PreviewKeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Delete || ke.Key == Key.Back)
+            {
+                RemoveSelectedPacks();
+                ke.Handled = true;
+            }
         };
 
         Grid.SetColumn(nameBox, 0);
