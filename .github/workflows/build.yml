@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       self_contained:
-        description: "Incluir runtime .NET no EXE (self-contained)?"
+        description: "Incluir runtime .NET no EXE (~65 MB)? false = EXE leve (~2-5 MB, requer .NET 8 Desktop Runtime)"
         required: true
         type: boolean
-        default: true
+        default: false
 
 jobs:
   build-windows-gui:
