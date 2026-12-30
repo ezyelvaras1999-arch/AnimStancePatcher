@@ -6,6 +6,8 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -28,7 +30,7 @@ public sealed class OarDarEditorEntry
     public string DisplayTitle =>
         Kind == "OAR"
             ? $"[OAR] {ModName}  /  {PackName}  /  {SubmodName}" + (HasUserJson ? "  (user.json)" : "")
-            : $"[DAR] {ModName}  /  {SubmodName}";
+            : $"[DAR] {(string.IsNullOrEmpty(PackName) || PackName == "DAR" ? ModName : PackName)}  /  {SubmodName}";
 
     public override string ToString() => DisplayTitle;
 }
@@ -179,6 +181,28 @@ public static class OarDarScanner
         }
     }
 
+    private static string ResolveDarLabel(string condFile, string modName)
+    {
+        bool isGenericMod = string.IsNullOrWhiteSpace(modName) || modName.Equals("Data", StringComparison.OrdinalIgnoreCase);
+        if (!isGenericMod) return modName;
+        try
+        {
+            string[] parts = condFile.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = parts.Length - 1; i >= 1; i--)
+            {
+                if (parts[i].Equals("meshes", StringComparison.OrdinalIgnoreCase))
+                {
+                    string parent = parts[i - 1];
+                    if (parent.Equals("Data", StringComparison.OrdinalIgnoreCase) && i >= 2)
+                        return parts[i - 2];
+                    return parent;
+                }
+            }
+        }
+        catch { }
+        return string.IsNullOrWhiteSpace(modName) ? "DAR" : modName;
+    }
+
     private static void ScanDarFolder(string darCustomDir, string modName, List<OarDarEditorEntry> results)
     {
         try
@@ -187,11 +211,12 @@ public static class OarDarScanner
                 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 string folder = Path.GetDirectoryName(condFile) ?? darCustomDir;
+                string label = ResolveDarLabel(condFile, modName);
                 results.Add(new OarDarEditorEntry
                 {
                     Kind = "DAR",
                     ModName = modName,
-                    PackName = "DAR",
+                    PackName = label,
                     SubmodName = Path.GetFileName(folder),
                     FolderPath = folder,
                     ConfigPath = condFile,
@@ -280,7 +305,7 @@ public sealed class OarDarEditorWindow : Window
     private static Brush TextMain => new SolidColorBrush(Color.FromRgb(0xE8, 0xEE, 0xFA));
     private static Brush TextDim => new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
 
-    public OarDarEditorWindow(string initialFolder)
+    public OarDarEditorWindow(string initialFolder, ResourceDictionary? sharedResources = null)
     {
         Title = "AnimStance — OAR / DAR Config Editor";
         Width = 1080;
@@ -290,6 +315,8 @@ public sealed class OarDarEditorWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = BgDark;
         Foreground = TextMain;
+        if (sharedResources != null)
+            Resources = sharedResources;
 
         var root = new Grid { Margin = new Thickness(12) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Top bar
@@ -307,7 +334,7 @@ public sealed class OarDarEditorWindow : Window
         _folderBox = MakeTextBox(initialFolder);
         var pickBtn = MakeButton("Browse...", (_, _) => BrowseFolder());
         pickBtn.Margin = new Thickness(8, 0, 0, 0);
-        var rescanBtn = MakeButton("Rescan", (_, _) => ScanFolder(_folderBox.Text.Trim()));
+        var rescanBtn = MakeButton("Rescan", async (_, _) => await ScanFolderAsync(_folderBox.Text.Trim()));
         rescanBtn.Margin = new Thickness(6, 0, 0, 0);
 
         Grid.SetColumn(folderLbl, 0);
@@ -492,11 +519,14 @@ public sealed class OarDarEditorWindow : Window
 
         Content = root;
 
-        if (!string.IsNullOrWhiteSpace(initialFolder) && Directory.Exists(initialFolder))
-            ScanFolder(initialFolder);
+        Loaded += async (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(initialFolder) && Directory.Exists(initialFolder))
+                await ScanFolderAsync(initialFolder);
+        };
     }
 
-    private void BrowseFolder()
+    private async void BrowseFolder()
     {
         var dlg = new OpenFolderDialog { Title = "Select Mods folder, single mod, OpenAnimationReplacer, or DynamicAnimationReplacer" };
         if (Directory.Exists(_folderBox.Text.Trim()))
@@ -504,22 +534,24 @@ public sealed class OarDarEditorWindow : Window
         if (dlg.ShowDialog(this) == true)
         {
             _folderBox.Text = dlg.FolderName;
-            ScanFolder(dlg.FolderName);
+            await ScanFolderAsync(dlg.FolderName);
         }
     }
 
-    private void ScanFolder(string path)
+    private async Task ScanFolderAsync(string path)
     {
         _allEntries.Clear();
+        ApplyFilter();
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
         {
             SetStatus("Folder not found.", true);
-            ApplyFilter();
             return;
         }
+        SetStatus("Scanning OAR / DAR folders...", false);
         try
         {
-            _allEntries.AddRange(OarDarScanner.ScanRoot(path));
+            var found = await Task.Run(() => OarDarScanner.ScanRoot(path));
+            _allEntries.AddRange(found);
             ApplyFilter();
             int oar = _allEntries.Count(e => e.Kind == "OAR");
             int dar = _allEntries.Count(e => e.Kind == "DAR");

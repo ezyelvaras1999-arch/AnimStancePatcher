@@ -64,24 +64,43 @@ public static class StanceRegistry
                 ? Path.Combine(fullRoot, "Data")
                 : fullRoot;
 
-            string pluginsDir = Path.Combine(baseDir, "SKSE", "Plugins");
-            if (!Directory.Exists(pluginsDir))
-                continue;
+            var candidatePluginDirs = new List<string>();
+            string directPluginsDir = Path.Combine(baseDir, "SKSE", "Plugins");
+            if (Directory.Exists(directPluginsDir))
+                candidatePluginDirs.Add(directPluginsDir);
 
-            string mainIni = Path.Combine(pluginsDir, "AnimStance.ini");
-            if (File.Exists(mainIni) && seenFiles.Add(mainIni))
+            // Support MO2 / Vortex "mods" root by checking immediate child mod folders too
+            try
             {
-                ParseIniFile(mainIni, isFragment: false, ref plugin, styles, usedSlots, patchedPaths, ref maxPackNumber);
-            }
-
-            string fragDir = Path.Combine(pluginsDir, "AnimStance.d");
-            if (Directory.Exists(fragDir))
-            {
-                foreach (string iniFile in Directory.GetFiles(fragDir, "*.ini").OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal))
+                foreach (string child in Directory.EnumerateDirectories(fullRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
                 {
-                    if (seenFiles.Add(iniFile))
+                    string childBase = Directory.Exists(Path.Combine(child, "Data"))
+                        ? Path.Combine(child, "Data")
+                        : child;
+                    string childPlugins = Path.Combine(childBase, "SKSE", "Plugins");
+                    if (Directory.Exists(childPlugins))
+                        candidatePluginDirs.Add(childPlugins);
+                }
+            }
+            catch { }
+
+            foreach (string pluginsDir in candidatePluginDirs)
+            {
+                string mainIni = Path.Combine(pluginsDir, "AnimStance.ini");
+                if (File.Exists(mainIni) && seenFiles.Add(mainIni))
+                {
+                    ParseIniFile(mainIni, isFragment: false, ref plugin, styles, usedSlots, patchedPaths, ref maxPackNumber);
+                }
+
+                string fragDir = Path.Combine(pluginsDir, "AnimStance.d");
+                if (Directory.Exists(fragDir))
+                {
+                    foreach (string iniFile in Directory.GetFiles(fragDir, "*.ini").OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal))
                     {
-                        ParseIniFile(iniFile, isFragment: true, ref plugin, styles, usedSlots, patchedPaths, ref maxPackNumber);
+                        if (seenFiles.Add(iniFile))
+                        {
+                            ParseIniFile(iniFile, isFragment: true, ref plugin, styles, usedSlots, patchedPaths, ref maxPackNumber);
+                        }
                     }
                 }
             }
