@@ -144,7 +144,7 @@ public partial class MainWindow : Window
     {
         public string DisplayName { get; init; } = "";
         public string ModName { get; init; } = "";
-        public string AutoPlugin { get; init; } = "";
+        public string AutoPlugin { get; set; } = "";
         public List<string> AutoRefs { get; init; } = new();
         public string StatusText { get; set; } = "";
         public override string ToString() => string.IsNullOrEmpty(StatusText) ? DisplayName : $"{DisplayName}  [{StatusText}]";
@@ -668,6 +668,13 @@ public partial class MainWindow : Window
         _isListExpanded = !_isListExpanded;
         FoldersPanel.Visibility = _isListExpanded ? Visibility.Collapsed : Visibility.Visible;
         ExpandListBtn.Content = _isListExpanded ? T("CollapseList") : T("ExpandList");
+    }
+
+    private void OarDarEditorRcBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string folder = BaseModDirBox.Text.Trim();
+        var win = new OarDarEditorWindow(folder) { Owner = this };
+        win.ShowDialog();
     }
 
     private void SpecificWeaponsRcBtn_Click(object sender, RoutedEventArgs e)
@@ -1828,12 +1835,12 @@ public partial class MainWindow : Window
             string modName = Path.GetFileName(modRoot.TrimEnd('/', '\\'));
             string cleanBaseName = ModAnalyzer.CleanModName(modName);
             string baseDir = ResolveBaseDataDir(modRoot);
-            string? animsDir = FindSubDirCaseInsensitive(baseDir, "meshes", "actors", "character", "animations");
-            if (animsDir == null) continue;
+            var darCustomRoots = OarDarScanner.FindDarCustomRootsUnderMeshes(baseDir);
+            var oarRoots = OarDarScanner.FindOarRootsUnderMeshes(baseDir);
+            if (darCustomRoots.Count == 0 && oarRoots.Count == 0) continue;
 
-            // DAR
-            string? darCustom = FindSubDirCaseInsensitive(animsDir, "DynamicAnimationReplacer", "_CustomConditions");
-            if (darCustom != null)
+            // DAR (anywhere under meshes\)
+            foreach (string darCustom in darCustomRoots)
             {
                 var classified = new List<(string FilePath, string SubFolderName, CombatClassification Cls, uint ExistingEff, string Raw)>();
                 var specials = new List<(string FilePath, string SubFolderName, uint ExistingEff, string Raw)>();
@@ -1841,7 +1848,7 @@ public partial class MainWindow : Window
                 {
                     string folder = Path.GetDirectoryName(condFile) ?? string.Empty;
                     var hkxFiles = Directory.Exists(folder)
-                        ? Directory.GetFiles(folder, "*.hkx").Select(Path.GetFileName).Where(n => n != null).Cast<string>().ToList()
+                        ? Directory.GetFiles(folder, "*.hkx", SearchOption.AllDirectories).Select(Path.GetFileName).Where(n => n != null).Cast<string>().ToList()
                         : new List<string>();
                     var (raw, _) = ReadFileWithBom(condFile);
                     string subName = Path.GetFileName(folder);
@@ -1855,9 +1862,10 @@ public partial class MainWindow : Window
                     if (cls.IsSpecificWeapon)
                     {
                         var autoRefs = ModAnalyzer.ExtractSpecificWeaponSpecs(raw);
-                        string autoPlug = autoRefs.Count > 0 ? autoRefs[0].Split('|')[0] : "";
+                        string autoPlug = ModAnalyzer.ExtractSpecificWeaponPlugin(raw);
                         string spName = $"{cleanBaseName} ({cls.CombinationLabel})";
-                        if (!_detectedSpecificPacks.Any(x => x.DisplayName.Equals(spName, StringComparison.OrdinalIgnoreCase) && x.ModName.Equals(modName, StringComparison.OrdinalIgnoreCase)))
+                        var existing = _detectedSpecificPacks.FirstOrDefault(x => x.DisplayName.Equals(spName, StringComparison.OrdinalIgnoreCase) && x.ModName.Equals(modName, StringComparison.OrdinalIgnoreCase));
+                        if (existing == null)
                         {
                             _detectedSpecificPacks.Add(new SpecificPackCandidate
                             {
@@ -1866,6 +1874,14 @@ public partial class MainWindow : Window
                                 AutoPlugin = autoPlug,
                                 AutoRefs = autoRefs
                             });
+                        }
+                        else
+                        {
+                            if (string.IsNullOrEmpty(existing.AutoPlugin) && !string.IsNullOrEmpty(autoPlug))
+                                existing.AutoPlugin = autoPlug;
+                            foreach (var r in autoRefs)
+                                if (!existing.AutoRefs.Contains(r, StringComparer.OrdinalIgnoreCase))
+                                    existing.AutoRefs.Add(r);
                         }
                         continue;
                     }
@@ -1905,20 +1921,25 @@ public partial class MainWindow : Window
                 }
             }
 
-            // OAR
-            string? oarRoot = FindSubDirCaseInsensitive(animsDir, "OpenAnimationReplacer");
-            if (oarRoot != null)
+            // OAR (anywhere under meshes\, supports user.json overrides & user.json-only submods)
+            foreach (string oarRoot in oarRoots)
             {
                 foreach (string packFolder in Directory.GetDirectories(oarRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
                 {
                     string packName = ReadOarPackDisplayName(packFolder, Path.GetFileName(packFolder));
                     var classified = new List<(string FilePath, CombatClassification Cls, uint ExistingEff, string Raw)>();
-                    foreach (string cfg in Directory.GetFiles(packFolder, "config.json", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                    var seenSubFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var oarFiles = Directory.GetFiles(packFolder, "user.json", SearchOption.AllDirectories)
+                        .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                        .Concat(Directory.GetFiles(packFolder, "config.json", SearchOption.AllDirectories)
+                            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+                    foreach (string cfg in oarFiles)
                     {
-                        if (string.Equals(Path.GetDirectoryName(cfg), packFolder, StringComparison.OrdinalIgnoreCase)) continue;
                         string folder = Path.GetDirectoryName(cfg) ?? string.Empty;
+                        if (string.Equals(folder, packFolder, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!seenSubFolders.Add(folder)) continue;
                         var hkxFiles = Directory.Exists(folder)
-                            ? Directory.GetFiles(folder, "*.hkx").Select(Path.GetFileName).Where(n => n != null).Cast<string>().ToList()
+                            ? Directory.GetFiles(folder, "*.hkx", SearchOption.AllDirectories).Select(Path.GetFileName).Where(n => n != null).Cast<string>().ToList()
                             : new List<string>();
                         var (raw, _) = ReadFileWithBom(cfg);
                         var cls = ModAnalyzer.ClassifyOar(raw, $"{packName} {Path.GetFileName(folder)}", hkxFiles);
@@ -1926,9 +1947,10 @@ public partial class MainWindow : Window
                         if (cls.IsSpecificWeapon)
                         {
                             var autoRefs = ModAnalyzer.ExtractSpecificWeaponSpecs(raw);
-                            string autoPlug = autoRefs.Count > 0 ? autoRefs[0].Split('|')[0] : "";
+                            string autoPlug = ModAnalyzer.ExtractSpecificWeaponPlugin(raw);
                             string spName = $"{cleanBaseName} ({cls.CombinationLabel})";
-                            if (!_detectedSpecificPacks.Any(x => x.DisplayName.Equals(spName, StringComparison.OrdinalIgnoreCase) && x.ModName.Equals(modName, StringComparison.OrdinalIgnoreCase)))
+                            var existing = _detectedSpecificPacks.FirstOrDefault(x => x.DisplayName.Equals(spName, StringComparison.OrdinalIgnoreCase) && x.ModName.Equals(modName, StringComparison.OrdinalIgnoreCase));
+                            if (existing == null)
                             {
                                 _detectedSpecificPacks.Add(new SpecificPackCandidate
                                 {
@@ -1937,6 +1959,14 @@ public partial class MainWindow : Window
                                     AutoPlugin = autoPlug,
                                     AutoRefs = autoRefs
                                 });
+                            }
+                            else
+                            {
+                                if (string.IsNullOrEmpty(existing.AutoPlugin) && !string.IsNullOrEmpty(autoPlug))
+                                    existing.AutoPlugin = autoPlug;
+                                foreach (var r in autoRefs)
+                                    if (!existing.AutoRefs.Contains(r, StringComparer.OrdinalIgnoreCase))
+                                        existing.AutoRefs.Add(r);
                             }
                             continue;
                         }
@@ -1974,12 +2004,55 @@ public partial class MainWindow : Window
             }
         }
 
+        int autoLinkedCount = AutoLinkDetectedSpecificWeapons();
+
         RefreshVisibleCandidates();
         RefreshManualClassCounts();
         UpdateManualHighlights();
-        SetStatus(attentionCount > 0
+        string baseMsg = attentionCount > 0
             ? T("ScanSummaryWarn", _visibleCandidates.Count, attentionCount, skippedNonCombat, skippedAlreadyRegistered)
-            : T("ScanSummary", _visibleCandidates.Count, modRoots.Count, skippedNonCombat, skippedAlreadyRegistered), attentionCount > 0);
+            : T("ScanSummary", _visibleCandidates.Count, modRoots.Count, skippedNonCombat, skippedAlreadyRegistered);
+        if (autoLinkedCount > 0)
+            baseMsg += $"  |  {autoLinkedCount} specific weapon rule(s) auto-linked";
+        SetStatus(baseMsg, attentionCount > 0);
+    }
+
+    private int AutoLinkDetectedSpecificWeapons()
+    {
+        if (_detectedSpecificPacks.Count == 0) return 0;
+        string outRoot = string.IsNullOrWhiteSpace(OutputDirBox.Text) ? BaseModDirBox.Text.Trim() : OutputDirBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(outRoot) || !Directory.Exists(outRoot)) return 0;
+
+        var cur = StanceRegistry.ReadSpecificWeaponsFragment(outRoot);
+        var existingPlugins = new HashSet<string>(cur.Plugins, StringComparer.OrdinalIgnoreCase);
+        var existingRefs = new HashSet<string>(cur.WeaponRefs, StringComparer.OrdinalIgnoreCase);
+        var newPlugins = new List<string>();
+        var newRefs = new List<string>();
+
+        foreach (var sp in _detectedSpecificPacks)
+        {
+            if (sp.AutoRefs.Count > 0)
+            {
+                bool anyLinked = false;
+                foreach (string r in sp.AutoRefs)
+                {
+                    if (existingRefs.Add(r))
+                        newRefs.Add(r);
+                    anyLinked = true;
+                }
+                if (anyLinked) sp.StatusText = "auto-linked";
+            }
+            else if (!string.IsNullOrWhiteSpace(sp.AutoPlugin) && !ModAnalyzer.IsBaseMasterPlugin(sp.AutoPlugin))
+            {
+                if (existingPlugins.Add(sp.AutoPlugin))
+                    newPlugins.Add(sp.AutoPlugin);
+                sp.StatusText = $"auto: {sp.AutoPlugin}";
+            }
+        }
+
+        if (newPlugins.Count == 0 && newRefs.Count == 0) return 0;
+        StanceRegistry.WriteSpecificWeaponsFragment(outRoot, newRefs, null, newPlugins);
+        return newPlugins.Count + newRefs.Count;
     }
 
     private void CandidatesGrid_PreviewKeyDown(object sender, KeyEventArgs e)

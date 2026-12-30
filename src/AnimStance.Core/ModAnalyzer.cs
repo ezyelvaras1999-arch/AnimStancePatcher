@@ -291,7 +291,7 @@ public static class ModAnalyzer
     private static readonly Regex RxDarLeft = new(@"(\bNOT\s+)?IsEquippedLeftType\s*\(\s*(\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarRightEmpty = new(@"IsEquippedRightType\s*\(\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RxDarShield = new(@"(\bNOT\s+)?(?:IsEquippedLeftHasKeyword|IsEquippedHasKeyword)\s*\([^)]*ArmorShield[^)]*\)|(\bNOT\s+)?HasShield\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RxIsWorn = new(@"\b(?:IsWorn|IsEquippedRight|IsEquippedLeft)\s*\(\s*""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex RxIsWorn = new(@"\b(?:IsWorn|IsEquipped|IsEquippedRight|IsEquippedLeft|IsEquippedWeapon|IsEquippedRightHasKeyword|IsEquippedLeftHasKeyword|IsEquippedHasKeyword|IsEquippedWeaponHasKeyword|HasWeaponKeyword)\s*\(\s*""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly string[] NonCombatConditions =
     {
@@ -477,12 +477,13 @@ public static class ModAnalyzer
     {
         if (string.IsNullOrWhiteSpace(condText)) return false;
         if (RxDarRight.IsMatch(condText) || RxDarLeft.IsMatch(condText)) return false;
+        if (RxIsWorn.IsMatch(condText)) return false;
         return Regex.IsMatch(condText, @"\bHasMagicEffect\s*\(", RegexOptions.IgnoreCase);
     }
 
     public static CombatClassification ClassifyOar(string jsonText, string hintName, IEnumerable<string>? hkxFileNames = null)
     {
-        bool isSpecific = jsonText.Contains("\"IsWorn\"", StringComparison.OrdinalIgnoreCase);
+        bool isSpecific = RxOarSpecificCond.IsMatch(jsonText);
 
         var rightTypes = new List<int>();
         var leftTypes = new List<int>();
@@ -726,6 +727,8 @@ public static class ModAnalyzer
 
         if (isSpecific && (rawText.Contains("IsEquippedRight(", StringComparison.OrdinalIgnoreCase) ||
                            rawText.Contains("IsEquippedLeft(", StringComparison.OrdinalIgnoreCase) ||
+                           rawText.Contains("IsEquippedRightHasKeyword", StringComparison.OrdinalIgnoreCase) ||
+                           rawText.Contains("IsEquippedLeftHasKeyword", StringComparison.OrdinalIgnoreCase) ||
                            rawText.Contains("IsEquippedHasKeyword", StringComparison.OrdinalIgnoreCase) ||
                            rawText.Contains("\"condition\": \"IsEquipped\"", StringComparison.OrdinalIgnoreCase)))
             return new CombatClassification(true, "OneHandSword", "Specific Weapon", string.Empty, true);
@@ -736,6 +739,65 @@ public static class ModAnalyzer
     private static readonly Regex RxDarSpecificForm = new(
         @"\b(?:IsEquippedRight|IsEquippedLeft|IsEquipped|IsWorn)\s*\(\s*""([^""]+\.(?:esp|esm|esl))""\s*\|\s*(0x[0-9a-fA-F]+|\d+)\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RxOarSpecificCond = new(
+        @"""condition""\s*:\s*""(?:IsWorn|IsEquipped|IsEquippedRight|IsEquippedLeft|IsEquippedWeapon|IsEquippedHasKeyword|IsEquippedRightHasKeyword|IsEquippedLeftHasKeyword|IsEquippedWeaponHasKeyword|HasWeaponKeyword)""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RxOarExactWeaponCond = new(
+        @"""condition""\s*:\s*""(?:IsWorn|IsEquipped|IsEquippedRight|IsEquippedLeft|IsEquippedWeapon)""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RxOarSpecificPluginBlock = new(
+        @"""condition""\s*:\s*""(?:IsWorn|IsEquipped|IsEquippedRight|IsEquippedLeft|IsEquippedWeapon|IsEquippedHasKeyword|IsEquippedRightHasKeyword|IsEquippedLeftHasKeyword|IsEquippedWeaponHasKeyword|HasWeaponKeyword)""[\s\S]{0,360}?""pluginName""\s*:\s*""([^""]+\.(?:esp|esm|esl))""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex RxDarSpecificKeywordPlugin = new(
+        @"\b(?:IsEquippedRightHasKeyword|IsEquippedLeftHasKeyword|IsEquippedHasKeyword|IsEquippedWeaponHasKeyword|HasWeaponKeyword)\s*\(\s*""([^""]+\.(?:esp|esm|esl))""\s*\|",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly HashSet<string> NonWeaponFrameworkPlugins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm",
+        "Keytrace.esp", "EldenCounter.esp", "Abyss.esp", "EldenSkyrim.esp",
+        "Anchor spell for MCO.esp", "TrueDirectionalMovement.esp", "Precision.esp",
+        "MCO.esp", "Attack_MCO.esp", "Attack_DXP.esp", "FNIS.esp", "SkyUI.esp"
+    };
+
+    public static bool IsBaseMasterPlugin(string name) =>
+        name.Equals("Skyrim.esm", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Update.esm", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Dawnguard.esm", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("HearthFires.esm", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Dragonborn.esm", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Extracts the custom weapon plugin (.esp/.esm/.esl) from DAR/OAR specific-weapon or weapon-keyword conditions,
+    /// skipping base-game masters and known animation-framework helper ESPs.
+    /// </summary>
+    public static string ExtractSpecificWeaponPlugin(string rawConditionText)
+    {
+        if (string.IsNullOrWhiteSpace(rawConditionText)) return string.Empty;
+        foreach (string spec in ExtractSpecificWeaponSpecs(rawConditionText))
+        {
+            string plug = spec.Split('|')[0].Trim();
+            if (!string.IsNullOrEmpty(plug) && !NonWeaponFrameworkPlugins.Contains(plug))
+                return plug;
+        }
+        foreach (Match m in RxDarSpecificKeywordPlugin.Matches(rawConditionText))
+        {
+            string plug = m.Groups[1].Value.Trim();
+            if (!string.IsNullOrEmpty(plug) && !NonWeaponFrameworkPlugins.Contains(plug))
+                return plug;
+        }
+        foreach (Match m in RxOarSpecificPluginBlock.Matches(rawConditionText))
+        {
+            string plug = m.Groups[1].Value.Trim();
+            if (!string.IsNullOrEmpty(plug) && !NonWeaponFrameworkPlugins.Contains(plug))
+                return plug;
+        }
+        return string.Empty;
+    }
 
     private static readonly Regex RxOarSpecificForm = new(
         @"""pluginName""\s*:\s*""([^""]+\.(?:esp|esm|esl))""[^}]{0,220}?""formID""\s*:\s*""?(0x[0-9a-fA-F]+|[0-9a-fA-F]{1,8})""?",
@@ -759,10 +821,7 @@ public static class ModAnalyzer
             if (seen.Add(spec)) result.Add(spec);
         }
 
-        if (rawConditionText.Contains("IsEquippedRight", StringComparison.OrdinalIgnoreCase) ||
-            rawConditionText.Contains("IsEquippedLeft", StringComparison.OrdinalIgnoreCase) ||
-            rawConditionText.Contains("IsEquippedHasKeyword", StringComparison.OrdinalIgnoreCase) ||
-            rawConditionText.Contains("\"condition\": \"IsEquipped\"", StringComparison.OrdinalIgnoreCase))
+        if (RxOarExactWeaponCond.IsMatch(rawConditionText))
         {
             foreach (Match m in RxOarSpecificForm.Matches(rawConditionText))
             {
@@ -1005,15 +1064,43 @@ public static class ModAnalyzer
             if (FindDir(baseDir, "meshes") == null && FindDir(baseDir, "Data", "meshes") != null)
                 baseDir = FindDir(baseDir, "Data")!;
 
-            string? anims = FindDir(baseDir, "meshes", "actors", "character", "animations");
             var replacers = new List<AnalyzedReplacer>();
             var ignored = new List<IgnoredItem>();
             var modLevelNames = new List<string?>();
 
-            if (anims != null)
+            var oarDirs = new List<string>();
+            var darDirs = new List<string>();
+            string? meshesRoot = FindDir(baseDir, "meshes");
+            if (meshesRoot != null)
             {
-                string? oarDir = FindDir(anims, "OpenAnimationReplacer");
-                if (oarDir != null)
+                var stack = new Stack<string>();
+                stack.Push(meshesRoot);
+                while (stack.Count > 0)
+                {
+                    string d = stack.Pop();
+                    IEnumerable<string> subs;
+                    try { subs = Directory.EnumerateDirectories(d).ToList(); }
+                    catch { continue; }
+                    foreach (string sub in subs)
+                    {
+                        string sn = Path.GetFileName(sub);
+                        if (sn.Equals("OpenAnimationReplacer", StringComparison.OrdinalIgnoreCase))
+                            oarDirs.Add(sub);
+                        else if (sn.Equals("DynamicAnimationReplacer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string? custom = FindDir(sub, "_CustomConditions");
+                            if (custom != null) darDirs.Add(custom);
+                        }
+                        else
+                            stack.Push(sub);
+                    }
+                }
+                oarDirs.Sort(StringComparer.OrdinalIgnoreCase);
+                darDirs.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+
+            {
+                foreach (string oarDir in oarDirs)
                 {
                     foreach (string root in Directory.GetDirectories(oarDir).OrderBy(d => Path.GetFileName(d), StringComparer.Ordinal))
                     {
@@ -1075,8 +1162,7 @@ public static class ModAnalyzer
                     }
                 }
 
-                string? darDir = FindDir(anims, "DynamicAnimationReplacer", "_CustomConditions");
-                if (darDir != null)
+                foreach (string darDir in darDirs)
                 {
                     foreach (var (curFolder, files) in WalkSorted(darDir))
                     {

@@ -676,7 +676,7 @@ void tick_equipped_stance(const game::EquippedPeek& ep, const game::Snapshot& sn
     UiLock l;
     const int liveEq = ep.valid ? equipped_category_from_peek(ep) : equipped_category(snap);
     const uint32_t curFormId = ep.valid ? ep.weaponFormId : snap.weaponFormId;
-    const std::string curWpnName = snap.weaponName;
+    const std::string curWpnName = (snap.weaponFormId == curFormId) ? snap.weaponName : std::string();
     if (liveEq < 0 || liveEq >= (int)g_cfg.categories.size()) return;
 
     const bool isSpec = is_specific_weapon(curFormId, curWpnName);
@@ -1129,7 +1129,8 @@ KHAOS_ABI void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height
             qm.listOffX = g_cfg.quickListOffX;
             qm.listOffY = g_cfg.quickListOffY;
             qm.usingGamepad = g_lastInputIsGamepad;
-            qm.specificWeaponLocked = g_isSpecificEquipped;
+            const std::string liveName = (snap.weaponFormId == liveForm) ? snap.weaponName : std::string();
+            qm.specificWeaponLocked = g_isSpecificEquipped || is_specific_weapon(liveForm, liveName);
             qm.drawPointer = m.drawPointer;
             qm.pointerX = g_px >= 0 ? g_px : width * 0.5f;
             qm.pointerY = g_py >= 0 ? g_py : height * 0.5f;

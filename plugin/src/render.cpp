@@ -773,6 +773,16 @@ void compose_quick(Batch& b, Batch& bList, int width, int height, const QuickMod
         b.text(p.x + 20 * s, p.y + 14 * s, 22 * s, kGold, qm.catLabel, p.w - 40 * s);
         b.rect(p.x + 18 * s, p.y + 48 * s, p.w - 36 * s, 1.5f * s, with_alpha(kPanelEdge, 0x80));
 
+        if (qm.specificWeaponLocked) {
+            const float cyMid = p.y + 58.f * s;
+            b.rect(p.x + 18 * s, cyMid + 4 * s, 3 * s, 72 * s, kGold);
+            b.text(p.x + 30 * s, cyMid + 6 * s, 18 * s, kGold, "SPECIFIC WEAPON ACTIVE", p.w - 48 * s);
+            b.text(p.x + 30 * s, cyMid + 34 * s, 14 * s, 0xFFE5DFCE, "Native animation is protected for immersion.", p.w - 48 * s);
+            const std::string closeHint = qm.usingGamepad ? "[B] Close" : "[Tab / Esc] Close";
+            b.text(p.x + 18 * s, p.y + p.h - 28 * s, 13 * s, kDim, closeHint, p.w - 36 * s);
+            return;
+        }
+
         const float listTop = p.y + 58.f * s;
         const float rowH = 44.f * s, stepH = 48.f * s;
         const float rowW = (total > vis) ? (p.w - 50.f * s) : (p.w - 36.f * s);
@@ -803,6 +813,19 @@ void compose_quick(Batch& b, Batch& bList, int width, int height, const QuickMod
         const float innerR = 78.f * s, outerR = 240.f * s;
         const float twoPi = 6.28318530718f;
         const int segsPerSlice = std::max(6, 48 / std::max(1, n));
+
+        if (qm.specificWeaponLocked) {
+            const float cardW = 420.f * s, cardH = 122.f * s;
+            const float bx = cx - cardW * 0.5f, by = cy - cardH * 0.5f;
+            b.rect(bx, by, cardW, cardH, 0xE60B1018);
+            b.frame(bx, by, cardW, cardH, 1.5f * s, kGold);
+            b.rect(bx + 14.f * s, by + 16.f * s, 3.f * s, cardH - 32.f * s, kGold);
+            b.text(bx + 30.f * s, by + 22.f * s, 21.f * s, kGold, "SPECIFIC WEAPON ACTIVE", cardW - 44.f * s);
+            b.text(bx + 30.f * s, by + 56.f * s, 14.f * s, 0xFFE5DFCE, "Native animation is protected for immersion.", cardW - 44.f * s);
+            const std::string closeHint = qm.usingGamepad ? "[B] Close" : "[Tab / Esc] Close";
+            b.text(bx + 30.f * s, by + 88.f * s, 12.5f * s, kDim, closeHint, cardW - 44.f * s);
+            return;
+        }
 
         // Subtle backdrop circle
         const int bgSegs = 48;

@@ -254,16 +254,20 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="DetectedHeaderText" Text="Combat Packs"
                                FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
-                    <Button x:Name="SpecificWeaponsRcBtn" Grid.Column="1" Content="Specific Weapons"
+                    <Button x:Name="OarDarEditorRcBtn" Grid.Column="1" Content="OAR / DAR Editor"
+                            Click="OarDarEditorRcBtn_Click" Padding="11,4" Margin="0,0,8,0"
+                            Background="#0F1B33" BorderBrush="#D9BE7F" Foreground="#F3D999" FontWeight="SemiBold"/>
+                    <Button x:Name="SpecificWeaponsRcBtn" Grid.Column="2" Content="Specific Weapons"
                             Click="SpecificWeaponsRcBtn_Click" Padding="11,4" Margin="0,0,8,0"
                             Background="#2A0B10" BorderBrush="#EF4444" Foreground="#FF8A8A" FontWeight="SemiBold"/>
-                    <Button x:Name="ManualModeBtn" Grid.Column="2" Content="Manual Mode"
+                    <Button x:Name="ManualModeBtn" Grid.Column="3" Content="Manual Mode"
                             Click="ManualModeBtn_Click" Padding="11,4" Margin="0,0,8,0"
                             Background="#0F1B33" BorderBrush="#2563EB"/>
-                    <Button x:Name="ExpandListBtn" Grid.Column="3" Content="Expand List"
+                    <Button x:Name="ExpandListBtn" Grid.Column="4" Content="Expand List"
                             Click="ExpandListBtn_Click" Padding="11,4"
                             Background="#0F1B33" BorderBrush="#1D2B4A"/>
                 </Grid>
