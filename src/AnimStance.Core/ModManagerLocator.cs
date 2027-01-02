@@ -94,17 +94,21 @@ public static class ModManagerLocator
             }
         }
 
-        // 3) Fallback: if exeDir sits inside an MO2 mods folder (parent has sibling mod folders)
+        // 3) Fallback: walk up from exeDir to find an enclosing "mods" folder (MO2 portable or custom install)
         if (modsSourceDir == null)
         {
-            var parent = Directory.GetParent(exeDir.TrimEnd('/', '\\'));
-            if (parent != null && Directory.Exists(parent.FullName))
+            var dir = new DirectoryInfo(exeDir.TrimEnd('/', '\\'));
+            for (int i = 0; i < 6 && dir != null; i++, dir = dir.Parent)
             {
-                string grand = parent.Parent?.FullName ?? string.Empty;
-                if (!string.IsNullOrEmpty(grand) && File.Exists(Path.Combine(grand, "ModOrganizer.ini")))
+                if (dir.Name.Equals("mods", StringComparison.OrdinalIgnoreCase))
                 {
-                    modsSourceDir = parent.FullName;
-                    managerKind = "MO2";
+                    string grand = dir.Parent?.FullName ?? string.Empty;
+                    if (!string.IsNullOrEmpty(grand) && File.Exists(Path.Combine(grand, "ModOrganizer.ini")))
+                    {
+                        modsSourceDir = dir.FullName;
+                        managerKind = "MO2";
+                        break;
+                    }
                 }
             }
         }
@@ -173,7 +177,7 @@ public static class ModManagerLocator
     {
         var list = new List<string>();
         string cur = exeDir.TrimEnd('/', '\\');
-        for (int i = 0; i < 4 && !string.IsNullOrEmpty(cur); i++)
+        for (int i = 0; i < 8 && !string.IsNullOrEmpty(cur); i++)
         {
             string cand = Path.Combine(cur, "ModOrganizer.ini");
             if (File.Exists(cand)) list.Add(cand);
@@ -223,16 +227,16 @@ public static class ModManagerLocator
                 if (section.Equals("General", StringComparison.OrdinalIgnoreCase))
                 {
                     if (k.Equals("mod_directory", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
-                        modsDir = v;
+                        modsDir = CleanByteArrayPath(v);
                     else if (k.Equals("selected_profile", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
-                        profile = v.Replace("@ByteArray(", string.Empty, StringComparison.OrdinalIgnoreCase).TrimEnd(')');
+                        profile = CleanByteArrayPath(v);
                     else if (k.Equals("gamePath", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
                         gameDir = CleanByteArrayPath(v);
                 }
                 else if (section.Equals("Settings", StringComparison.OrdinalIgnoreCase))
                 {
                     if (k.Equals("mod_directory", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
-                        modsDir ??= v;
+                        modsDir ??= CleanByteArrayPath(v);
                     else if (k.Equals("gamePath", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
                         gameDir ??= CleanByteArrayPath(v);
                 }
@@ -249,7 +253,7 @@ public static class ModManagerLocator
     private static string CleanByteArrayPath(string val)
     {
         string s = val.Replace("@ByteArray(", string.Empty, StringComparison.OrdinalIgnoreCase).TrimEnd(')');
-        return s.Replace("\\\\", "\\").Trim();
+        return s.Replace("\\\\", "\\").Replace("/", "\\").Trim().Trim('"');
     }
 
     [SupportedOSPlatform("windows")]
