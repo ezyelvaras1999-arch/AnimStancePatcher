@@ -198,6 +198,24 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(_detectedEnv.ModsSourceDir))
             SourcePathBox.Text = _detectedEnv.ModsSourceDir;
 
+        if ((string.IsNullOrEmpty(OutputDirBox.Text) || !ModManagerLocator.IsAnimStanceModDir(OutputDirBox.Text.Trim()))
+            && !string.IsNullOrEmpty(SourcePathBox.Text) && Directory.Exists(SourcePathBox.Text.Trim()))
+        {
+            try
+            {
+                foreach (string sub in Directory.EnumerateDirectories(SourcePathBox.Text.Trim()))
+                {
+                    if (ModManagerLocator.IsAnimStanceModDir(sub))
+                    {
+                        BaseModDirBox.Text = sub;
+                        OutputDirBox.Text = sub;
+                        break;
+                    }
+                }
+            }
+            catch { }
+        }
+
         ApplyLanguage("en");
         RefreshRegistryState();
         LoadHotkeysFromIni();
@@ -1654,13 +1672,112 @@ public partial class MainWindow : Window
         replaceBtn.Click += (_, _) =>
         {
             if (dg.SelectedItem is not RegisteredStyle rs || !StanceRegistry.IsBasePack(rs)) return;
-            if (MessageBox.Show(win,
-                $"'{rs.StyleName}' is a BASE pack (ERmoveset / AnimatedArmoury).\nReplacing it allows using another base (e.g. FHIS + AA), but modifies the default slot.\n\nProceed with replacement?",
-                "Replace Base Pack", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            string outRoot = string.IsNullOrWhiteSpace(OutputDirBox.Text) ? BaseModDirBox.Text.Trim() : OutputDirBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(outRoot) || !Directory.Exists(outRoot))
+            {
+                MessageBox.Show(win, "Patch Output folder is not set or does not exist.", T("WarningTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
-            string newCat = catBox.SelectedItem?.ToString() ?? rs.CategoryId;
-            string newName = string.IsNullOrWhiteSpace(nameBox.Text) ? rs.StyleName : nameBox.Text.Trim();
-            StanceRegistry.UpdateFragmentCategoryAndName(rs, newCat, newName);
+            }
+
+            if (_allCandidates.Count > 0)
+            {
+                var pickWin = new Window
+                {
+                    Title = $"Replace Base Slot {rs.Slot} — {rs.StyleName}",
+                    Owner = win,
+                    Width = 560,
+                    Height = 420,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Background = new SolidColorBrush(Color.FromRgb(0x07, 0x0A, 0x10)),
+                    Foreground = WhiteBrush,
+                    Resources = this.Resources
+                };
+                var pg = new Grid { Margin = new Thickness(12) };
+                pg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                pg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                pg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                pg.Children.Add(new TextBlock
+                {
+                    Text = $"Choose a scanned pack to write into BASE slot {rs.Slot} (or cancel to only update name/class):",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xD9, 0xBE, 0x7F)),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    TextWrapping = TextWrapping.Wrap
+                });
+
+                var pickList = new ListBox
+                {
+                    ItemsSource = _allCandidates,
+                    DisplayMemberPath = "MenuName",
+                    Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x0E, 0x17)),
+                    Foreground = WhiteBrush,
+                    BorderBrush = BlueBorderBrush,
+                    BorderThickness = new Thickness(1)
+                };
+                Grid.SetRow(pickList, 1);
+                pg.Children.Add(pickList);
+
+                var pb = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+                var renameOnlyBtn = new Button { Content = "Update Name/Class Only", Margin = new Thickness(0, 0, 8, 0) };
+                var doReplaceBtn = new Button { Content = "Replace Slot", Background = new SolidColorBrush(Color.FromRgb(0x78, 0x35, 0x0F)), BorderBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B)) };
+                pb.Children.Add(renameOnlyBtn);
+                pb.Children.Add(doReplaceBtn);
+                Grid.SetRow(pb, 2);
+                pg.Children.Add(pb);
+
+                renameOnlyBtn.Click += (_, __) =>
+                {
+                    string newCat = catBox.SelectedItem?.ToString() ?? rs.CategoryId;
+                    string newName = string.IsNullOrWhiteSpace(nameBox.Text) ? rs.StyleName : nameBox.Text.Trim();
+                    bool ok = StanceRegistry.UpdateFragmentCategoryAndName(rs, newCat, newName);
+                    MessageBox.Show(pickWin, ok ? $"Updated '{newName}' ({newCat})." : $"Could not update fragment file: {rs.FullFilePath}", "Replace Base", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                    pickWin.Close();
+                };
+
+                doReplaceBtn.Click += (_, __) =>
+                {
+                    if (pickList.SelectedItem is not PatchCandidateItem cand) return;
+                    uint effId = SlotPool.SlotEffect(rs.Slot);
+                    var targets = cand.AllTargetFilePaths.Count > 0 ? cand.AllTargetFilePaths : new[] { cand.TargetFilePath };
+                    var patchedRel = new List<string>();
+                    foreach (string tf in targets)
+                    {
+                        var (raw, hasBom) = ReadFileWithBom(tf);
+                        PatchResult res = cand.Kind == "dar"
+                            ? TextPatcher.DarAddSelector(raw, _registry.PluginName, effId, allowOr: true)
+                            : TextPatcher.OarAddSelector(raw, _registry.PluginName, effId);
+                        if (!res.Ok) continue;
+                        string rel = NormalizeMeshesRelativePath(cand.BaseDir, tf);
+                        string dest = Path.Combine(outRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                        WriteFileWithBom(dest, res.Text, hasBom);
+                        patchedRel.Add(rel);
+                    }
+                    if (patchedRel.Count == 0)
+                    {
+                        MessageBox.Show(pickWin, "No condition files could be patched for this pack.", T("WarningTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    string newName = string.IsNullOrWhiteSpace(cand.MenuName) ? rs.StyleName : cand.MenuName.Trim();
+                    string newCat = string.IsNullOrWhiteSpace(cand.CategoryId) ? rs.CategoryId : cand.CategoryId;
+                    if (!string.IsNullOrWhiteSpace(rs.FullFilePath) && File.Exists(rs.FullFilePath))
+                        File.Delete(rs.FullFilePath);
+                    StanceRegistry.WriteFragment(outRoot, rs.PackNumber > 0 ? rs.PackNumber : rs.Slot, newName, newCat, rs.Slot, _registry.PluginName, patchedRel, 0);
+                    MessageBox.Show(pickWin, $"Replaced base slot {rs.Slot} with '{newName}' ({newCat}).", "Replace Base", MessageBoxButton.OK, MessageBoxImage.Information);
+                    pickWin.Close();
+                };
+
+                pickWin.Content = pg;
+                pickWin.ShowDialog();
+            }
+            else
+            {
+                string newCat = catBox.SelectedItem?.ToString() ?? rs.CategoryId;
+                string newName = string.IsNullOrWhiteSpace(nameBox.Text) ? rs.StyleName : nameBox.Text.Trim();
+                bool ok = StanceRegistry.UpdateFragmentCategoryAndName(rs, newCat, newName);
+                MessageBox.Show(win, ok ? $"Updated '{newName}' ({newCat}). Scan mods first to replace with another pack's files." : $"Could not update fragment file: {rs.FullFilePath}", "Replace Base", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+
             RefreshRegistryState();
             list.Clear();
             foreach (var s in _registry.Styles) list.Add(s);
@@ -2210,9 +2327,18 @@ public partial class MainWindow : Window
         {
             foreach (var item in selectedItems)
             {
-                int slot = item.AlreadyPatched && item.ExistingEffectId.HasValue
-                    ? Math.Max(1, SlotPool.SlotFromEffect(item.ExistingEffectId.Value))
-                    : StanceRegistry.AllocateNextFreeSlot(usedSlots);
+                int slot = 0;
+                if (item.AlreadyPatched && item.ExistingEffectId.HasValue)
+                {
+                    int existingSlot = SlotPool.SlotFromEffect(item.ExistingEffectId.Value);
+                    if (existingSlot > 0 && !usedSlots.Contains(existingSlot))
+                    {
+                        slot = existingSlot;
+                        usedSlots.Add(slot);
+                    }
+                }
+                if (slot <= 0)
+                    slot = StanceRegistry.AllocateNextFreeSlot(usedSlots);
                 uint effectId = SlotPool.SlotEffect(slot);
                 var targets = item.AllTargetFilePaths.Count > 0 ? item.AllTargetFilePaths : new[] { item.TargetFilePath };
                 var patchedRelPaths = new List<string>();
