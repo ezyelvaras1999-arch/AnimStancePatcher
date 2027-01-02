@@ -1762,7 +1762,7 @@ public partial class MainWindow : Window
                     string newCat = string.IsNullOrWhiteSpace(cand.CategoryId) ? rs.CategoryId : cand.CategoryId;
                     if (!string.IsNullOrWhiteSpace(rs.FullFilePath) && File.Exists(rs.FullFilePath))
                         File.Delete(rs.FullFilePath);
-                    StanceRegistry.WriteFragment(outRoot, rs.PackNumber > 0 ? rs.PackNumber : rs.Slot, newName, newCat, rs.Slot, _registry.PluginName, patchedRel, 0);
+                    StanceRegistry.WriteFragment(outRoot, rs.PackNumber is > 0 ? rs.PackNumber.Value : rs.Slot, newName, newCat, rs.Slot, _registry.PluginName, patchedRel, 0);
                     MessageBox.Show(pickWin, $"Replaced base slot {rs.Slot} with '{newName}' ({newCat}).", "Replace Base", MessageBoxButton.OK, MessageBoxImage.Information);
                     pickWin.Close();
                 };
